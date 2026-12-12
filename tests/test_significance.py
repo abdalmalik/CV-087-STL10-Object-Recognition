@@ -9,7 +9,8 @@ import pandas as pd
 import pytest
 
 from stl10_bovw.pipeline import output_paths, run_bovw, run_name
-from stl10_bovw.significance import compare_vocabulary_sources, holm_adjust, mcnemar_table_path, mcnemar_test
+from stl10_bovw.significance import (compare_vocabulary_sources, holm_adjust, mcnemar_table_path, mcnemar_test,
+                                     summarize_over_splits)
 
 from conftest import tiny_config
 
@@ -62,6 +63,26 @@ def test_holm_adjust_known_values():
     np.testing.assert_allclose(holm_adjust([0.01, 0.04, 0.03, 0.005]), [0.03, 0.06, 0.06, 0.02])
     np.testing.assert_allclose(holm_adjust([0.5, 0.9]), [1.0, 1.0])  # capped at 1
     assert holm_adjust([]).size == 0
+
+
+def test_summarize_over_splits_counts_folds_per_k():
+    df = pd.DataFrame({
+        "k": [50, 50, 50, 100, 100, 100],
+        "acc_unlabeled": [0.30, 0.32, 0.34, 0.40, 0.40, 0.40],
+        "acc_labeled": [0.31, 0.33, 0.33, 0.40, 0.42, 0.44],
+        "diff_points": [1.0, 1.0, -1.0, 0.0, 2.0, 4.0],
+        "diff_images": [80, 80, -80, 0, 160, 320],
+        "significant": [False, False, False, False, False, True],
+    })
+    s = summarize_over_splits(df).set_index("k")
+    assert s.loc[50, "n_splits"] == 3 and s.loc[50, "diff_points_mean"] == pytest.approx(1 / 3)
+    assert (s.loc[50, "labeled_ahead"], s.loc[50, "unlabeled_ahead"], s.loc[50, "n_significant"]) == (2, 1, 0)
+    assert (s.loc[100, "labeled_ahead"], s.loc[100, "unlabeled_ahead"], s.loc[100, "n_significant"]) == (2, 0, 1)
+    assert s.loc[100, "diff_points_sd"] == pytest.approx(2.0)
+    assert s.loc[100, "acc_labeled_mean"] == pytest.approx(0.42)
+    # sign test (ties left out): 2 of 3 folds -> p = 1; 2 of 2 folds -> p = 2 * (1/2)**2 = 0.5
+    assert s.loc[50, "p_sign"] == pytest.approx(1.0) and s.loc[100, "p_sign"] == pytest.approx(0.5)
+    np.testing.assert_allclose(s["p_sign_holm"], [1.0, 1.0])  # Holm over the two k values: 2 * 0.5 = 1
 
 
 @pytest.fixture()

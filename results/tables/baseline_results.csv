@@ -1,2 +1,3 @@
 run_name,experiment,source,k,protocol,kernel,n_descriptors,n_vocab_images,n_splits,accuracy_mean,accuracy_std,accuracy_se,macro_f1_mean,best_C,wcss_per_descriptor,runtime_s,timestamp,feature_dim
 default_baseline_tiny_image_full,default,baseline,,full,linear,,,1,0.29537,,0.0051,0.27436,0.0001,,56.6,2026-12-12T15:58:15+03:00,1024
+default_baseline_tiny_image_folds,default,baseline,,folds,linear,,,10,0.2753,0.0055,0.00499,0.2532,0.0001;1e-05;0.0001;0.0001;0.0001;0.0001;0.0001;0.0001;0.0001;1e-05,,180.9,2026-12-12T16:06:42+03:00,1024

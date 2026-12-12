@@ -22,9 +22,9 @@ k is swept from 50 to 2,000 words. A 32x32 raw-pixel baseline with a linear SVM 
 
 ## Status and results
 
-Steps 1 and 2 are complete. Step 3 is implemented and covered by 46 unit tests. Step 4's sweep over vocabulary
-source and size has been run, and McNemar's test checks whether the two vocabularies really differ (results
-below). Measured on 2026-12-12 on this project's laptop (Intel
+Steps 1 and 2 are complete. Step 3 is implemented and covered by 47 unit tests. Step 4's sweep over vocabulary
+source and size has been run under both protocols: all 5,000 training images, and the official 10 folds. McNemar's
+test checks whether the two vocabularies really differ (results below). Measured on 2026-12-12 on this project's laptop (Intel
 i7-13700HX, 24 threads, 24 GB RAM, Python 3.14.7):
 
 | Run | Train / test images | Test accuracy (± binomial SE) | Macro-F1 | Wall time |
@@ -33,7 +33,9 @@ i7-13700HX, 24 threads, 24 GB RAM, Python 3.14.7):
 | BoVW: unlabelled vocabulary, k = 500, linear SVM | 5,000 / 8,000 | 43.2% ± 0.6 | 0.422 | 20–45 s |
 | **BoVW: unlabelled vocabulary, k = 2000, linear SVM** | 5,000 / 8,000 | **44.6% ± 0.6** | 0.432 | 3–4 min |
 | BoVW: labelled vocabulary, k = 2000, linear SVM | 5,000 / 8,000 | 44.7% ± 0.6 | 0.432 | 2.7 min |
-| BoVW: labelled vocabulary, k = 500, official 10 folds | 1,000 per fold / 8,000 | 38.6% ± 0.9 (SD over folds) | 0.370 | 49 s |
+| Baseline, official 10 folds | 1,000 per fold / 8,000 | 27.5% ± 0.6 (SD over folds) | 0.253 | 3 min |
+| BoVW: unlabelled vocabulary, k = 1000, official 10 folds | 1,000 per fold / 8,000 | 38.5% ± 0.7 (SD over folds) | 0.368 | 23 s |
+| BoVW: labelled vocabulary, k = 1000, official 10 folds | 1,000 per fold / 8,000 | 38.8% ± 0.6 (SD over folds) | 0.376 | 6.6 min |
 | Smoke test (`quick.yaml`): baseline | 1,000 / 1,000 | 28.6% ± 1.4 | 0.264 | 8 s |
 | Smoke test (`quick.yaml`): BoVW, unlabelled, k = 100 | 1,000 / 1,000 | 34.2% ± 1.5 | 0.329 | 6 s |
 
@@ -111,6 +113,55 @@ What it shows:
   it is by less than about 2 points.
 * **For the brief:** with this pipeline, building the vocabulary from unlabelled images costs no measurable
   accuracy.
+
+### Official STL-10 protocol: 10 folds of 1,000 training images
+
+STL-10's official protocol trains on each of its 10 predefined folds (1,000 labelled images, 100 per class) and
+tests each time on all 8,000 test images. The result is the mean ± SD over the 10 folds. The runs come from
+`python scripts/run_experiments.py --protocol folds`: 12 runs, 120 SVMs, 28 min 22 s here. The unlabelled
+vocabulary is the same for every fold. The labelled one is rebuilt from each fold's 1,000 images (still 100,000
+descriptors, 100 per image). The baseline under this protocol (`run_baseline.py --protocol folds`, 3 min) scores
+**27.53% ± 0.55**.
+
+| k (visual words) | 50 | 100 | 200 | 500 | 1000 | 2000 |
+|---|---|---|---|---|---|---|
+| Unlabelled vocabulary | 32.70% ± 0.74 | 34.59% ± 0.44 | 36.88% ± 1.18 | 37.86% ± 0.57 | 38.47% ± 0.66 | 38.41% ± 0.73 |
+| Labelled vocabulary | 33.03% ± 0.91 | 35.02% ± 0.88 | 36.84% ± 0.97 | 38.60% ± 0.90 | 38.78% ± 0.59 | 38.84% ± 0.83 |
+| Difference, labelled − unlabelled (points, mean ± SD) | +0.33 ± 1.33 | +0.43 ± 0.75 | −0.04 ± 1.33 | +0.74 ± 0.75 | +0.31 ± 0.53 | +0.43 ± 1.13 |
+| Folds where labelled / unlabelled is ahead | 7 / 3 | 7 / 3 | 3 / 7 | 9 / 1 | 8 / 2 | 7 / 3 |
+| Sign test p (Holm-corrected for the 6 tests) | 0.34 (1) | 0.34 (1) | 0.34 (1) | 0.021 (0.13) | 0.11 (0.55) | 0.34 (1) |
+
+![Test accuracy against vocabulary size, official 10-fold protocol](results/figures/accuracy_vs_k_folds_linear.png)
+
+What the numbers show:
+
+* **Everything is 3.5–6 points lower than with 5,000 training images**, and the gap grows with k (for example
+  38.4% vs 44.6% for the unlabelled vocabulary at k = 2000), because each SVM learns from a fifth of the labelled
+  data. The best BoVW result is still 11 points above the baseline.
+* **Accuracy levels off at k = 1000.** k = 2000 adds nothing (+0.06 labelled, −0.06 unlabelled), while with 5,000
+  training images it still added about 1 point. More visual words mean more features, and those need more labelled
+  images to train the classifier.
+* **Same confusions as with 5,000 images, only stronger** (k = 1000, unlabelled, summed over the 10 folds:
+  `results/figures/confusion_matrix_default_unlabeled_k1000_folds_linear.png`). Truck is predicted as car 30.2%
+  and as ship 29.8% of the time, and is right only 22.9%. Dog → monkey is 27.8%. Dog (13.8%) and cat (17.7%) are
+  still the hardest classes; car (63.6%) and ship (63.5%) the easiest.
+* **The labelled vocabulary is slightly ahead on average** (+0.3 to +0.7 points at five of the six sizes, and in
+  7–9 of 10 folds there). That is smaller than the fold-to-fold variation (SD 0.5–1.3 points) and **not
+  significant**. The sign test asks whether one vocabulary wins more folds than coin flips would. 9 of 10 folds
+  at k = 500 gives p = 0.021, but 0.13 after correcting for the six sizes tested.
+* **Per-fold McNemar tests** (`python scripts/compare_vocabularies.py --protocol folds`): 4 of the 60 fold-level
+  comparisons are significant after Holm correction, in both directions (three favour the labelled vocabulary,
+  one the unlabelled). In three of the four, the two runs chose different values of C. For example, at k = 2000
+  on fold 8 the unlabelled run picked C = 1e-4 over 1e-5 on a CV difference of 0.2 points. With 1,000 training
+  images, single folds can swing by 2–3 points either way.
+* **C-grid warnings can be ignored here.** With 1,000 training images, some folds picked a C at the edge of the
+  grid: C = 1e-6 at large k (strong regularisation, since there are more features than training images), and
+  C = 0.01 at k = 50. The four runs with the most edge folds or the largest CV gain at the edge were re-run with a
+  wider grid (down to 1e-7, or up to 1). The means changed by −0.17 to 0.00 points, never upwards. The other edge
+  cases had CV gains of at most 0.5 points in single folds.
+* **For the brief:** the official protocol agrees with the full-data comparison. Any advantage of a labelled
+  vocabulary is small (under 1 point on average) and not statistically significant. Building it from unlabelled
+  images works as well.
 
 ## Project structure
 
@@ -226,13 +277,13 @@ python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-Check the installation (all 46 tests use small synthetic images, so no download is needed):
+Check the installation (all 47 tests use small synthetic images, so no download is needed):
 
 ```powershell
 python -m pytest -q
 ```
 
-Expected: `46 passed` in under a minute.
+Expected: `47 passed` in under a minute.
 
 ### 5. Download and verify the dataset (optionally outside OneDrive)
 
@@ -376,9 +427,10 @@ python scripts/run_experiments.py --protocol folds
 
 That trains 10 SVMs per run instead of 1, each on 1,000 images, and the labelled source builds 10 vocabularies.
 
-* **Measured:** a labelled k = 500 folds run took 49 s here and gave 38.6% ± 0.9 (mean ± SD over the 10 folds).
-* **Whole folds sweep:** expect about 20–30 min here (estimate). The labelled k = 2000 run alone needs 10 k-means
-  runs of about 30 s each.
+* **Measured:** the whole folds sweep took **28 min 22 s** here, plus 3 min for the folds baseline
+  (`python scripts/run_baseline.py --protocol folds`). The labelled runs dominate because each builds 10
+  vocabularies: 12.5 min for k = 2000 and 6.6 min for k = 1000. The unlabelled runs took 12–74 s each. On a 4-core
+  laptop expect roughly 1–2 h (estimate).
 * Accuracies are lower than with `full` because each SVM sees only 1,000 training images.
 
 **Is the labelled-vs-unlabelled difference significant?** After the sweep, run McNemar's test. It compares the
@@ -389,8 +441,8 @@ python scripts/compare_vocabularies.py
 ```
 
 It needs only the `results/` folder (no dataset, no training) and takes a few seconds. It writes
-`results/tables/mcnemar_labeled_vs_unlabeled.csv`. Add `--protocol folds` after a folds sweep (one test per fold),
-or `--config configs/quick.yaml` for the quick runs. Runs made with an older version of this code have no
+`results/tables/mcnemar_labeled_vs_unlabeled.csv`. Add `--protocol folds` after a folds sweep: one test per fold,
+plus a per-k summary with a sign test over the folds. Or add `--config configs/quick.yaml` for the quick runs. Runs made with an older version of this code have no
 predictions file; the script names them, and they need to be re-run first.
 
 ### 11. Where to find the results
@@ -403,6 +455,7 @@ predictions file; the script names them, and they need to be re-run first.
 | All metrics + full config + library versions + timestamp | `results/metrics/<run>.json` |
 | Predicted class of every test image (one column per split) | `results/predictions/<run>.csv` |
 | McNemar's test, labelled vs unlabelled at every k | `results/tables/mcnemar_labeled_vs_unlabeled.csv` |
+| Official 10-fold protocol: same files with `folds` in the name | e.g. `results/figures/accuracy_vs_k_folds_linear.png`, `results/tables/mcnemar_labeled_vs_unlabeled_folds_linear.csv` (+ `_summary.csv`) |
 | Baseline results | `results/tables/baseline_results.csv`, `results/metrics/default_baseline_*.json` |
 | Trained vocabularies + SVMs (git-ignored) | `results/models/<run>.joblib` |
 | Logs (git-ignored) | `results/logs/` |

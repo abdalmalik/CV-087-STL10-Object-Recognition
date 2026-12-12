@@ -108,6 +108,39 @@ def holm_adjust(p_values) -> np.ndarray:
     return adjusted
 
 
+def summarize_over_splits(df: pd.DataFrame) -> pd.DataFrame:
+    """One row per k from a multi-split (folds) comparison table: how consistent is the gap?
+
+    Mean and SD of the per-fold difference (labelled - unlabelled, in points), in how many
+    folds each vocabulary is ahead, and in how many folds McNemar's test is significant.
+
+    Why a sign test as well? A single fold's McNemar test compares two particular trained
+    classifiers; with only 1,000 training images the C picked by cross-validation varies from
+    fold to fold and can move one fold's accuracy by a few points either way. The sign test
+    asks the fold-level question instead: if neither vocabulary were better, each fold would be
+    a coin flip for which one comes out ahead. ``p_sign`` is the exact two-sided binomial
+    p-value of the observed split (ties left out), ``p_sign_holm`` its Holm correction over
+    the k values. It is approximate: the folds share the test set and some training images,
+    so they are not fully independent.
+    """
+    g = df.groupby("k", sort=True)
+    out = pd.DataFrame({
+        "n_splits": g.size(),
+        "acc_unlabeled_mean": g["acc_unlabeled"].mean(),
+        "acc_labeled_mean": g["acc_labeled"].mean(),
+        "diff_points_mean": g["diff_points"].mean(),
+        "diff_points_sd": g["diff_points"].std(ddof=1),
+        "labeled_ahead": g["diff_images"].apply(lambda d: int((d > 0).sum())),
+        "unlabeled_ahead": g["diff_images"].apply(lambda d: int((d < 0).sum())),
+        "n_significant": g["significant"].sum().astype(int),
+    }).reset_index()
+    decided = out["labeled_ahead"] + out["unlabeled_ahead"]  # folds with equal accuracy are left out
+    out["p_sign"] = [float(stats.binomtest(int(a), int(n), 0.5).pvalue) if n else 1.0
+                     for a, n in zip(out["labeled_ahead"], decided)]
+    out["p_sign_holm"] = holm_adjust(out["p_sign"].to_numpy())
+    return out
+
+
 def mcnemar_table_path(cfg: Config) -> Path:
     """Where the comparison table goes; the same naming as the accuracy-vs-k figure."""
     return cfg.results_dir / "tables" / f"mcnemar_labeled_vs_unlabeled{variant_suffix(cfg)}.csv"

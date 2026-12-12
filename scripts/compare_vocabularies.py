@@ -31,7 +31,7 @@ import sys
 import pandas as pd
 
 from stl10_bovw.config import KERNELS, PROTOCOLS, add_common_args, config_from_args
-from stl10_bovw.significance import compare_vocabulary_sources, mcnemar_table_path
+from stl10_bovw.significance import compare_vocabulary_sources, mcnemar_table_path, summarize_over_splits
 
 
 def _report(df: pd.DataFrame) -> pd.DataFrame:
@@ -82,14 +82,49 @@ def main() -> int:
     print(f"95% CI: plausible range of the true accuracy difference. p (Holm) is corrected for the {len(df)} tests; "
           f"'significant' means p (Holm) < {args.alpha:g}.\n")
     print(_report(df).to_string(index=False))
+    multi = df["split"].nunique() > 1  # folds protocol: also summarise per k over the folds
+    if multi:
+        summ = summarize_over_splits(df)
+        summary = pd.DataFrame({
+            "k": summ["k"],
+            "unlabelled (mean)": (100 * summ["acc_unlabeled_mean"]).map("{:.2f}%".format),
+            "labelled (mean)": (100 * summ["acc_labeled_mean"]).map("{:.2f}%".format),
+            "labelled - unlabelled": [f"{m:+.2f} +/- {sd:.2f} pts" for m, sd in
+                                      zip(summ["diff_points_mean"], summ["diff_points_sd"])],
+            "labelled ahead": [f"{a}/{t}" for a, t in zip(summ["labeled_ahead"], summ["n_splits"])],
+            "unlabelled ahead": [f"{a}/{t}" for a, t in zip(summ["unlabeled_ahead"], summ["n_splits"])],
+            "significant": [f"{a}/{t}" for a, t in zip(summ["n_significant"], summ["n_splits"])],
+            "sign test p": summ["p_sign"].map("{:.3g}".format),
+            "sign test p (Holm)": summ["p_sign_holm"].map("{:.3g}".format),
+        })
+        print(f"\nSummary over the {int(summ['n_splits'].max())} splits (difference: mean +/- SD over folds; "
+              f"'significant': folds with p (Holm) < {args.alpha:g}; sign test: is one vocabulary ahead in more "
+              f"folds than chance would give?):\n")
+        print(summary.to_string(index=False))
+        summary_path = mcnemar_table_path(cfg).with_name(mcnemar_table_path(cfg).stem + "_summary.csv")
+        summ.to_csv(summary_path, index=False, float_format="%.6g")
+
+    label = "Per-fold McNemar tests" if multi else "McNemar's test"
     sig = df[df["significant"]]
     if sig.empty:
-        print(f"\nNo difference is significant at alpha = {args.alpha:g} after Holm correction: "
+        print(f"\n{label}: no difference is significant at alpha = {args.alpha:g} after Holm correction; "
               "the gaps between the two vocabularies are consistent with chance.")
     else:
-        where = ", ".join(f"k = {k}" + ("" if s == "full" else f" ({s})") for k, s in zip(sig["k"], sig["split"]))
-        print(f"\nSignificant at alpha = {args.alpha:g} after Holm correction: {where}.")
+        where = ", ".join(f"k = {k} (" + ("" if split == "full" else f"{split}, ")
+                          + ("labelled" if d > 0 else "unlabelled") + " better)"
+                          for k, split, d in zip(sig["k"], sig["split"], sig["diff_images"]))
+        print(f"\n{label}, significant at alpha = {args.alpha:g} after Holm correction: {where}.")
+    if multi:
+        sign_sig = summ[summ["p_sign_holm"] < args.alpha]
+        if sign_sig.empty:
+            print(f"Sign test over folds: at no k is one vocabulary ahead in significantly more folds "
+                  f"(alpha = {args.alpha:g}, Holm-corrected).")
+        else:
+            print("Sign test over folds, significant after Holm correction at: "
+                  + ", ".join(f"k = {k}" for k in sign_sig["k"]) + ".")
     print(f"\nTable: {mcnemar_table_path(cfg)}")
+    if multi:
+        print(f"Summary: {summary_path}")
     return 0
 
 
