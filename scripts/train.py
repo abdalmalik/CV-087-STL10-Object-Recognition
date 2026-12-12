@@ -60,7 +60,8 @@ def main() -> int:
     print(f"  runtime         {format_seconds(r['runtime_s'])} "
           f"({', '.join(f'{k} {format_seconds(v)}' for k, v in r['timings_s'].items())})")
     print(f"  peak RAM        {r['peak_ram_main_mb']} MB (main process; each worker adds ~100-200 MB)")
-    print(f"  saved           {paths['metrics']}\n                  {paths['cm_png']}\n                  {paths['model']}")
+    print(f"  saved           {paths['metrics']}\n                  {paths['cm_png']}\n"
+          f"                  {paths['predictions']}\n                  {paths['model']}")
     return 0
 
 

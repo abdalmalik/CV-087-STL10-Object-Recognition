@@ -70,3 +70,21 @@ def save_confusion_csv(cm: np.ndarray, class_names: list[str], path: Path, norma
     df = pd.DataFrame(data, index=[f"true_{c}" for c in class_names], columns=[f"pred_{c}" for c in class_names])
     df.to_csv(path)
     return path
+
+
+def save_predictions_csv(test_idx: np.ndarray, y_true: np.ndarray, predictions: dict[str, np.ndarray],
+                         path: Path) -> Path:
+    """Per-image test predictions: one row per test image, one ``pred_<split>`` column per split.
+
+    Labels are class indices 0..9 (names in the run's metrics JSON). Why keep them? Accuracies
+    and confusion matrices are summaries; comparing two runs *image by image* (McNemar's test,
+    ``significance.py``) needs to know which images each run got right.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame({"test_index": np.asarray(test_idx, dtype=np.int64),
+                       "true_label": np.asarray(y_true, dtype=np.int64)})
+    for split_name, y_pred in predictions.items():
+        df[f"pred_{split_name}"] = np.asarray(y_pred, dtype=np.int64)
+    df.to_csv(path, index=False)
+    return path

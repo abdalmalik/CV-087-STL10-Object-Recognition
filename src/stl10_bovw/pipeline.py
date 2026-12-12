@@ -33,7 +33,7 @@ from . import data as D
 from .classifier import train_classifier
 from .config import Config
 from .encoding import encode_images
-from .evaluation import aggregate_metrics, compute_metrics, save_confusion_csv
+from .evaluation import aggregate_metrics, compute_metrics, save_confusion_csv, save_predictions_csv
 from .features import (DescriptorStore, DenseSiftParams, cached_dense_sift, color_histogram_features,
                        grid_positions, tiny_image_features)
 from .plotting import plot_accuracy_vs_k, plot_confusion_matrix
@@ -96,6 +96,7 @@ def output_paths(cfg: Config, name: str) -> dict[str, Path]:
         "cm_png": r / "figures" / f"confusion_matrix_{name}.png",
         "cm_csv": r / "tables" / f"confusion_matrix_{name}.csv",
         "cm_norm_csv": r / "tables" / f"confusion_matrix_{name}_normalized.csv",
+        "predictions": r / "predictions" / f"{name}.csv",
         "model": r / "models" / f"{name}.joblib",
         "log": r / "logs" / f"{name}.log",
     }
@@ -174,16 +175,18 @@ def _results_row(result: dict) -> dict:
     return row
 
 
-def _save_outputs(cfg: Config, result: dict, payload: dict, paths: dict[str, Path], title: str) -> None:
+def _save_outputs(cfg: Config, result: dict, payload: dict, paths: dict[str, Path], title: str,
+                  pdata: ProtocolData, predictions: dict[str, np.ndarray]) -> None:
     save_json(result, paths["metrics"])
     cm = np.array(result["confusion_matrix"])
     names = result["class_names"]
     save_confusion_csv(cm, names, paths["cm_csv"])
     save_confusion_csv(cm, names, paths["cm_norm_csv"], normalized=True)
     plot_confusion_matrix(cm, names, paths["cm_png"], title=title)
+    save_predictions_csv(pdata.test_idx, pdata.y_test[pdata.test_idx], predictions, paths["predictions"])
     paths["model"].parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(payload, paths["model"], compress=3)
-    logger.info("Saved: %s, %s, %s", paths["metrics"], paths["cm_png"], paths["model"])
+    logger.info("Saved: %s, %s, %s, %s", paths["metrics"], paths["cm_png"], paths["predictions"], paths["model"])
 
 
 def _accuracy_text(result: dict) -> str:
@@ -221,6 +224,7 @@ def run_bovw(cfg: Config, *, save: bool = True) -> dict:
 
     test_cache: dict[str, np.ndarray] = {}
     per_split, models = [], []
+    predictions: dict[str, np.ndarray] = {}  # split -> predicted class of every test image
     for split_name, train_idx in pdata.splits:
         t_split = time.perf_counter()
         logger.info("--- %s: %d training images, %d test images ---", split_name, len(train_idx), len(pdata.test_idx))
@@ -239,6 +243,7 @@ def run_bovw(cfg: Config, *, save: bool = True) -> dict:
 
         fit = train_classifier(X_train, pdata.y_train[train_idx], cfg.classifier, seed=cfg.seed, n_jobs=cfg.n_jobs)
         y_pred = fit.model.predict(X_test)
+        predictions[split_name] = y_pred
         m = compute_metrics(pdata.y_test[pdata.test_idx], y_pred, pdata.class_names)
         m.update({
             "split": split_name, "n_train": int(len(train_idx)), "best_C": fit.best_C,
@@ -268,8 +273,8 @@ def run_bovw(cfg: Config, *, save: bool = True) -> dict:
     if save:
         payload = {"models": models, "config": cfg.to_dict(), "class_names": pdata.class_names,
                    "feature_params": params, "note": "load with joblib.load(); see stl10_bovw.pipeline"}
-        _save_outputs(cfg, result, payload, paths,
-                      title=f"{name}\naccuracy {_accuracy_text(result)}")
+        _save_outputs(cfg, result, payload, paths, title=f"{name}\naccuracy {_accuracy_text(result)}",
+                      pdata=pdata, predictions=predictions)
         upsert_csv_row(cfg.results_dir / "tables" / RESULTS_TABLE, _results_row(result))
         refresh_accuracy_plot(cfg)
     return result
@@ -310,9 +315,11 @@ def run_baseline(cfg: Config, *, save: bool = True) -> dict:
     clf_cfg.kernel, clf_cfg.standardize = "linear", True  # the baseline is always a linear SVM
 
     per_split, models = [], []
+    predictions: dict[str, np.ndarray] = {}
     for split_name, train_idx in pdata.splits:
         fit = train_classifier(F_train[train_idx], pdata.y_train[train_idx], clf_cfg, seed=cfg.seed, n_jobs=cfg.n_jobs)
-        m = compute_metrics(pdata.y_test[pdata.test_idx], fit.model.predict(F_test), pdata.class_names)
+        predictions[split_name] = fit.model.predict(F_test)
+        m = compute_metrics(pdata.y_test[pdata.test_idx], predictions[split_name], pdata.class_names)
         m.update({"split": split_name, "n_train": int(len(train_idx)), "best_C": fit.best_C,
                   "cv_accuracy": fit.cv_best_score, "cv_scores": fit.cv_scores, "fit_seconds": fit.fit_seconds})
         logger.info("%s: baseline test accuracy %.2f%%", split_name, 100 * m["accuracy"])
@@ -332,7 +339,8 @@ def run_baseline(cfg: Config, *, save: bool = True) -> dict:
                 format_seconds(result["runtime_s"]), result["peak_ram_main_mb"])
     if save:
         payload = {"models": models, "config": cfg.to_dict(), "class_names": pdata.class_names}
-        _save_outputs(cfg, result, payload, paths, title=f"{name}\naccuracy {_accuracy_text(result)}")
+        _save_outputs(cfg, result, payload, paths, title=f"{name}\naccuracy {_accuracy_text(result)}",
+                      pdata=pdata, predictions=predictions)
         row = _results_row(result)
         row["feature_dim"] = result["feature_dim"]
         upsert_csv_row(cfg.results_dir / "tables" / BASELINE_TABLE, row)
@@ -350,10 +358,14 @@ def _config_signature(config_dict: dict) -> dict:
     return d
 
 
+def variant_suffix(cfg: Config) -> str:
+    """File-name suffix for sweep-level outputs: empty for the default (full protocol, linear SVM)."""
+    variant = (cfg.data.protocol, cfg.classifier.kernel)
+    return "" if variant == ("full", "linear") else f"_{variant[0]}_{variant[1]}"
+
+
 def accuracy_plot_path(cfg: Config) -> Path:
-    suffix = "" if (cfg.data.protocol, cfg.classifier.kernel) == ("full", "linear") else \
-        f"_{cfg.data.protocol}_{cfg.classifier.kernel}"
-    return cfg.results_dir / "figures" / f"accuracy_vs_k{suffix}.png"
+    return cfg.results_dir / "figures" / f"accuracy_vs_k{variant_suffix(cfg)}.png"
 
 
 def refresh_accuracy_plot(cfg: Config) -> Path | None:

@@ -22,13 +22,14 @@ k is swept from 50 to 2,000 words. A 32x32 raw-pixel baseline with a linear SVM 
 
 ## Status and results
 
-Steps 1 and 2 are complete. Step 3 is implemented and covered by 39 unit tests. Step 4's sweep over vocabulary
-source and size has been run (results below). Measured on 2026-12-12 on this project's laptop (Intel
+Steps 1 and 2 are complete. Step 3 is implemented and covered by 46 unit tests. Step 4's sweep over vocabulary
+source and size has been run, and McNemar's test checks whether the two vocabularies really differ (results
+below). Measured on 2026-12-12 on this project's laptop (Intel
 i7-13700HX, 24 threads, 24 GB RAM, Python 3.14.7):
 
 | Run | Train / test images | Test accuracy (± binomial SE) | Macro-F1 | Wall time |
 |---|---|---|---|---|
-| Baseline: 32x32 grayscale pixels + linear SVM | 5,000 / 8,000 | 29.5% ± 0.5 | 0.274 | 2–2.5 min |
+| Baseline: 32x32 grayscale pixels + linear SVM | 5,000 / 8,000 | 29.5% ± 0.5 | 0.274 | 1–2.5 min |
 | BoVW: unlabelled vocabulary, k = 500, linear SVM | 5,000 / 8,000 | 43.2% ± 0.6 | 0.422 | 20–45 s |
 | **BoVW: unlabelled vocabulary, k = 2000, linear SVM** | 5,000 / 8,000 | **44.6% ± 0.6** | 0.432 | 3–4 min |
 | BoVW: labelled vocabulary, k = 2000, linear SVM | 5,000 / 8,000 | 44.7% ± 0.6 | 0.432 | 2.7 min |
@@ -68,16 +69,48 @@ What the numbers show:
   own descriptor sample about equally well: the k-means error per descriptor differs by about 1% at most
   (81,557 vs 82,333 at k = 500). So the vocabulary can be learned from unlabelled images with almost no loss,
   which is the point of the brief.
-* **Labelled is slightly ahead at k = 100–1000 (by 17–64 images).** One possible reason is that the labelled
-  images match the test classes more closely: the unlabelled set also contains other animals and vehicles.
-  Whether the gap is more than chance needs a paired test on the same test images (McNemar's test), which has
-  not been run yet.
+* **Labelled is slightly ahead at k = 100–2000 (by 6–64 images), but that is consistent with chance:** McNemar's
+  test finds no significant difference at any k (next section).
 * **Confusions (k = 2000, unlabelled; `results/figures/confusion_matrix_default_unlabeled_k2000_full_linear.png`):**
   * vehicles are mixed up with vehicles: truck → car 29.5%, truck → ship 22.2%, airplane → ship 19.5%;
   * animals are mixed up with animals: dog → monkey 24.1%, cat → deer 22.2%, cat → monkey 22.0%;
   * dog (16.2%) and cat (20.4%) are the hardest classes; car (70.0%) and ship (66.0%) are the easiest.
 
   A bag of words throws away the spatial layout, so classes with similar local textures get confused.
+
+### Is the labelled-vs-unlabelled gap real? McNemar's test
+
+`python scripts/compare_vocabularies.py` compares the two vocabularies image by image on the same 8,000 test
+images. Its output is `results/tables/mcnemar_labeled_vs_unlabeled.csv`. For each k it counts the images that only
+one of the two gets right:
+
+| k (visual words) | 50 | 100 | 200 | 500 | 1000 | 2000 |
+|---|---|---|---|---|---|---|
+| Only the unlabelled vocabulary right (images) | 963 | 952 | 780 | 896 | 708 | 800 |
+| Only the labelled vocabulary right (images) | 957 | 993 | 844 | 930 | 725 | 806 |
+| Difference, labelled − unlabelled (points) | −0.1 | +0.5 | +0.8 | +0.4 | +0.2 | +0.1 |
+| 95% interval for the true difference (points) | −1.1 to +1.0 | −0.6 to +1.6 | −0.2 to +1.8 | −0.6 to +1.5 | −0.7 to +1.1 | −0.9 to +1.1 |
+| p-value (exact McNemar test) | 0.91 | 0.36 | 0.12 | 0.44 | 0.67 | 0.90 |
+| p-value, Holm-corrected for the 6 tests | 1 | 1 | 0.71 | 1 | 1 | 1 |
+
+Why this test? Both vocabularies are scored on the same images, so their results are paired. McNemar's test looks
+only at the images where exactly one of the two is right (the first two rows). If the vocabularies were equally
+good, each of those images would be a coin flip between them. The p-value is the chance of a split at least as
+uneven as the one observed. Holm's correction accounts for testing six values of k at once. Details are in
+`src/stl10_bovw/significance.py`.
+
+What it shows:
+
+* **No difference is significant**, not even before the correction: the smallest p-value is 0.12 (k = 200).
+  Every 95% interval contains 0.
+* **The two vocabularies do make different mistakes.** At every k they disagree on 1,433–1,945 test images
+  (18–24%): one gets the image right, the other wrong. Those disagreements split almost evenly, so the overall
+  accuracies come out nearly the same.
+* **How large could a real difference be?** The intervals reach at most +1.8 points in favour of the labelled
+  vocabulary (k = 200) and 1.1 points in favour of the unlabelled one (k = 50). If labelled images help at all,
+  it is by less than about 2 points.
+* **For the brief:** with this pipeline, building the vocabulary from unlabelled images costs no measurable
+  accuracy.
 
 ## Project structure
 
@@ -96,7 +129,8 @@ What the numbers show:
 │   ├── vocabulary.py          fair descriptor sampling + MiniBatchKMeans vocabularies
 │   ├── encoding.py            nearest-word assignment, BoVW histograms (+ optional pyramid)
 │   ├── classifier.py          SVM pipelines (linear / chi2 / chi2_approx), CV tuning of C
-│   ├── evaluation.py          accuracy, per-class accuracy, macro-F1, confusion matrices
+│   ├── evaluation.py          accuracy, per-class accuracy, macro-F1, confusion matrices, predictions
+│   ├── significance.py        McNemar's test (+ Holm correction): labelled vs unlabelled, image by image
 │   ├── plotting.py            sample grids, confusion matrix, accuracy-vs-k figures
 │   ├── pipeline.py            end-to-end runs shared by all scripts and the smoke test
 │   └── utils.py               logging, seeding, timing, hashing, JSON helpers
@@ -105,17 +139,18 @@ What the numbers show:
 │   ├── explore_data.py        Step 1: 50-sample grid + class counts
 │   ├── run_baseline.py        Step 2: tiny-image / colour-histogram baseline
 │   ├── train.py               one full run: features -> vocab -> BoVW -> SVM -> eval
-│   └── run_experiments.py     Step 4: k sweep x {labelled, unlabelled}
+│   ├── run_experiments.py     Step 4: k sweep x {labelled, unlabelled}
+│   └── compare_vocabularies.py  Steps 4-5: is the labelled-vs-unlabelled gap significant? (McNemar)
 ├── tests/                     pytest on synthetic STL-10-format data (no download needed)
 ├── docs/problem_statement.md  3-line problem statement (draft)
 ├── data/                      default data folder (git-ignored; better: STL10_DATA_DIR)
-└── results/                   figures/, tables/, metrics/ (+ models/, logs/, quick/ git-ignored)
+└── results/                   figures/, tables/, metrics/, predictions/ (+ models/, logs/, quick/ git-ignored)
 ```
 
-`pipeline.py` is the one addition to the suggested layout: it holds the end-to-end run so that
-`train.py`, `run_experiments.py`, `run_baseline.py` and the smoke test all execute identical code.
-`tests/test_config.py` (configuration system) and `tests/test_classifier.py` (C search, χ² kernels) are extra
-test files.
+`pipeline.py`, `significance.py` and `compare_vocabularies.py` are additions to the suggested layout.
+`pipeline.py` holds the end-to-end run, so that `train.py`, `run_experiments.py`, `run_baseline.py` and the
+smoke test all execute identical code. `tests/test_config.py` (configuration system), `tests/test_classifier.py`
+(C search, χ² kernels) and `tests/test_significance.py` (McNemar's test) are extra test files.
 
 ## Step-by-step: run training locally (Windows PowerShell)
 
@@ -191,13 +226,13 @@ python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-Check the installation (all 39 tests use small synthetic images, so no download is needed):
+Check the installation (all 46 tests use small synthetic images, so no download is needed):
 
 ```powershell
 python -m pytest -q
 ```
 
-Expected: `39 passed` in under a minute.
+Expected: `46 passed` in under a minute.
 
 ### 5. Download and verify the dataset (optionally outside OneDrive)
 
@@ -244,7 +279,8 @@ python scripts/run_baseline.py
 32x32 grayscale pixels + standardised linear SVM (C tuned by 5-fold CV on the 5,000 training images, then
 tested once on the 8,000 test images).
 
-* **Measured:** 29.5% test accuracy in 2–2.5 min (C search 1 min 50 s – 2 min 20 s, best C = 1e-4); peak RAM
+* **Measured:** 29.5% test accuracy in 1–2.5 min (C search 55 s – 2 min 20 s depending on machine load,
+  best C = 1e-4); peak RAM
   0.8 GB in the main process plus about 150 MB per worker.
 * Almost all of the time goes into the C search: on 1,024 raw-pixel dimensions the larger C values (0.001, 0.01)
   need many solver iterations. On a 4-core laptop, expect roughly 5–10 min (estimate).
@@ -311,7 +347,8 @@ python scripts/run_experiments.py
 Runs k = 50, 100, 200, 500, 1000, 2000 for both vocabulary sources (12 runs) and writes
 `results/tables/vocab_size_results.csv` and `results/figures/accuracy_vs_k.png` (plus a confusion matrix per run).
 
-* **Time (measured here, 24 threads):** **the whole sweep took 12 min 43 s.** Per run: 9–15 s for k = 50–100,
+* **Time (measured here, 24 threads):** **the whole sweep took 12 min 43 s** (a re-run with every vocabulary
+  already cached took 6 min 46 s). Per run, first time: 9–15 s for k = 50–100,
   24 s for k = 200, 38–52 s for k = 500, 93–95 s for k = 1000, and 2.7–3.3 min for k = 2000. Four unlabelled
   vocabularies (k = 50, 100, 500, 2000) were reused from earlier runs; building them adds roughly half a minute
   (k = 2000 alone took 29 s). On a 4-core laptop expect roughly 1–1.5 h (estimate: the C search, which dominates,
@@ -344,6 +381,18 @@ That trains 10 SVMs per run instead of 1, each on 1,000 images, and the labelled
   runs of about 30 s each.
 * Accuracies are lower than with `full` because each SVM sees only 1,000 training images.
 
+**Is the labelled-vs-unlabelled difference significant?** After the sweep, run McNemar's test. It compares the
+two vocabularies image by image at every k, from the predictions each run saves in `results/predictions/`:
+
+```powershell
+python scripts/compare_vocabularies.py
+```
+
+It needs only the `results/` folder (no dataset, no training) and takes a few seconds. It writes
+`results/tables/mcnemar_labeled_vs_unlabeled.csv`. Add `--protocol folds` after a folds sweep (one test per fold),
+or `--config configs/quick.yaml` for the quick runs. Runs made with an older version of this code have no
+predictions file; the script names them, and they need to be re-run first.
+
 ### 11. Where to find the results
 
 | What | Where |
@@ -352,6 +401,8 @@ That trains 10 SVMs per run instead of 1, each on 1,000 images, and the labelled
 | Effect of vocabulary size (labelled vs unlabelled curves, baseline line) | `results/figures/accuracy_vs_k.png` |
 | Confusion matrix of each run (figure, raw CSV, row-normalised CSV) | `results/figures/confusion_matrix_<run>.png`, `results/tables/confusion_matrix_<run>*.csv` |
 | All metrics + full config + library versions + timestamp | `results/metrics/<run>.json` |
+| Predicted class of every test image (one column per split) | `results/predictions/<run>.csv` |
+| McNemar's test, labelled vs unlabelled at every k | `results/tables/mcnemar_labeled_vs_unlabeled.csv` |
 | Baseline results | `results/tables/baseline_results.csv`, `results/metrics/default_baseline_*.json` |
 | Trained vocabularies + SVMs (git-ignored) | `results/models/<run>.joblib` |
 | Logs (git-ignored) | `results/logs/` |

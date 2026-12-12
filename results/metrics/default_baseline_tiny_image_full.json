@@ -310,15 +310,15 @@
         "0.001": 0.26539999999999997,
         "0.01": 0.23759999999999998
       },
-      "fit_seconds": 140.362
+      "fit_seconds": 55.499
     }
   ],
   "timings_s": {
-    "features": 0.745
+    "features": 1.026
   },
-  "runtime_s": 141.3,
-  "peak_ram_main_mb": 765.3,
-  "timestamp": "2026-12-12T15:01:03+03:00",
+  "runtime_s": 56.6,
+  "peak_ram_main_mb": 765.0,
+  "timestamp": "2026-12-12T15:58:15+03:00",
   "config": {
     "experiment_name": "default",
     "seed": 42,

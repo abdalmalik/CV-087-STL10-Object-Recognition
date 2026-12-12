@@ -310,8 +310,8 @@
         "0.001": 0.3952,
         "0.01": 0.33880000000000005
       },
-      "fit_seconds": 56.671,
-      "seconds": 94.57,
+      "fit_seconds": 21.0,
+      "seconds": 24.06,
       "vocabulary": {
         "source": "labeled",
         "k": 1000,
@@ -327,11 +327,11 @@
     }
   ],
   "timings_s": {
-    "features": 0.01
+    "features": 0.001
   },
-  "runtime_s": 94.6,
-  "peak_ram_main_mb": 604.6,
-  "timestamp": "2026-12-12T15:26:12+03:00",
+  "runtime_s": 24.1,
+  "peak_ram_main_mb": 599.5,
+  "timestamp": "2026-12-12T15:49:47+03:00",
   "config": {
     "experiment_name": "default",
     "seed": 42,

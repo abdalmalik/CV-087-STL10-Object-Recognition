@@ -50,7 +50,7 @@ def main() -> int:
     print(f"  macro-F1  {result['macro_f1_mean']:.3f}")
     print(f"  best C    {', '.join(f'{m['best_C']:g}' for m in result['per_split'])}")
     print(f"  runtime   {format_seconds(result['runtime_s'])} (peak RAM {result['peak_ram_main_mb']} MB)")
-    print(f"  saved     {paths['metrics']}\n            {paths['cm_png']}")
+    print(f"  saved     {paths['metrics']}\n            {paths['cm_png']}\n            {paths['predictions']}")
     return 0
 
 

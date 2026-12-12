@@ -52,7 +52,7 @@ def test_run_bovw_full_protocol(cfg):
     assert result["n_splits"] == 1 and np.isnan(result["accuracy_std"])
     assert sum(map(sum, result["confusion_matrix"])) == 100
     paths = output_paths(cfg, run_name(cfg))
-    for key in ("metrics", "cm_png", "cm_csv", "cm_norm_csv", "model"):
+    for key in ("metrics", "cm_png", "cm_csv", "cm_norm_csv", "predictions", "model"):
         assert paths[key].exists(), key
     saved = json.loads(paths["metrics"].read_text(encoding="utf-8"))
     assert saved["config"]["vocabulary"]["k"] == cfg.vocabulary.k

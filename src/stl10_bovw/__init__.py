@@ -7,6 +7,7 @@ Pipeline (COM404 lectures in brackets):
         -> bag-of-visual-words histograms (L12)
         -> SVM classifier with C tuned by cross-validation (L11)
         -> accuracy, per-class accuracy, macro-F1, confusion matrix
+        -> McNemar's test: labelled vs unlabelled vocabulary, image by image
 
 No deep learning is used anywhere in this package.
 """

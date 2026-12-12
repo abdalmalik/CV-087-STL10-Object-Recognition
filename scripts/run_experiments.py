@@ -5,6 +5,10 @@ For every k in the sweep and both sources it runs the full pipeline and writes
     results/figures/accuracy_vs_k.png              two curves: labelled vs unlabelled
     results/figures/confusion_matrix_<run>.png     per run (+ CSVs in results/tables)
     results/metrics/<run>.json                     all metrics + config + versions
+    results/predictions/<run>.csv                  predicted class of every test image
+
+Afterwards, scripts/compare_vocabularies.py tests whether the labelled-vs-unlabelled
+difference is significant (McNemar's test on those predictions).
 
 Dense-SIFT features and vocabularies are cached, so an interrupted sweep can be
 restarted cheaply; --skip-existing also skips runs that already have results.
