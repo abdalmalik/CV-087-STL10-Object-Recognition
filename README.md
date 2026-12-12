@@ -377,19 +377,20 @@ commas or brackets). The effective configuration is saved in each run's `results
 * **Reproducibility.** Every random step has an explicit seed; each run saves its full configuration,
   library versions and timestamp in `results/metrics/<run>.json`.
 
-## Version control (first commit)
+## Version control
+
+The repository already has its first commit (`git log`). The usual cycle after a change:
 
 ```powershell
-git init
+git add -A
 ```
 
 ```powershell
-git add .
+git commit -m "Step 4: vocabulary-size sweep results"
 ```
 
-```powershell
-git commit -m "Project foundation: data, dense SIFT BoVW pipeline, baseline, tests"
-```
+On a new machine without the repository, `git init`, `git add -A` and `git commit` create the first commit;
+git asks once for `git config user.name` / `user.email`.
 
 `.gitignore` excludes the data, caches, `.venv`, trained models, logs, smoke-test outputs and the
 course PDFs (lecture material should not be redistributed through a public repository).
