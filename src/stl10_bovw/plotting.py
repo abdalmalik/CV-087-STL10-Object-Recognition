@@ -117,6 +117,23 @@ def plot_confusion_matrix(cm: np.ndarray, class_names: list[str], path: Path, ti
     return _finish(fig, path)
 
 
+def _end_labels(ax: plt.Axes, ends: list[list[float]], min_gap_frac: float = 0.045) -> None:
+    """Value labels right of each curve's last point, pushed apart if they would overlap."""
+    if not ends:
+        return
+    lo, hi = ax.get_ylim()
+    min_gap = min_gap_frac * (hi - lo)
+    order = sorted(range(len(ends)), key=lambda j: ends[j][1])
+    label_y = [ends[j][1] for j in order]
+    for j in range(1, len(label_y)):  # bottom-up: keep at least min_gap between neighbours
+        label_y[j] = max(label_y[j], label_y[j - 1] + min_gap)
+    shift = (sum(ends[j][1] for j in order) - sum(label_y)) / len(label_y)  # re-centre the group
+    for j, y_lab in zip(order, label_y):
+        x, y = ends[j]
+        ax.annotate(f"{y:.1f}%", (x, y), xytext=(x * 1.13, y_lab + shift), textcoords="data",
+                    va="center", fontsize=9, color=INK_2)
+
+
 def plot_accuracy_vs_k(df: pd.DataFrame, path: Path, title: str | None = None,
                        baseline: tuple[str, float] | None = None) -> Path:
     """Test accuracy against vocabulary size, one line per vocabulary source.
@@ -128,10 +145,10 @@ def plot_accuracy_vs_k(df: pd.DataFrame, path: Path, title: str | None = None,
     _style_axes(ax)
     all_k: set[int] = set()
     err_kind = "SE"
-    for source in ("unlabeled", "labeled"):
+    ends: list[list[float]] = []  # [x, y] of each curve's last point, for the end labels
+    sources = [s for s in ("unlabeled", "labeled") if (df["source"] == s).any()]
+    for i, source in enumerate(sources):
         sub = df[df["source"] == source].sort_values("k")
-        if sub.empty:
-            continue
         acc = 100 * sub["accuracy_mean"].to_numpy(dtype=float)
         std = sub["accuracy_std"].to_numpy(dtype=float)
         se = sub["accuracy_se"].to_numpy(dtype=float)
@@ -141,11 +158,12 @@ def plot_accuracy_vs_k(df: pd.DataFrame, path: Path, title: str | None = None,
             err, err_kind = 100 * se, "binomial SE"
         ks = sub["k"].to_numpy(dtype=int)
         all_k.update(ks.tolist())
-        ax.errorbar(ks, acc, yerr=err, color=SOURCE_COLORS[source], linewidth=2, marker="o", markersize=7,
-                    markeredgecolor="white", markeredgewidth=1.5, capsize=3, elinewidth=1,
+        # Small horizontal dodge (x0.97 / x1.03 on the log axis) so overlapping error bars stay apart.
+        dodge = 1.0 + 0.03 * (2 * i - (len(sources) - 1)) if len(sources) > 1 else 1.0
+        ax.errorbar(ks * dodge, acc, yerr=err, color=SOURCE_COLORS[source], linewidth=2, marker="o",
+                    markersize=7, markeredgecolor="white", markeredgewidth=1.5, capsize=3, elinewidth=1,
                     label=SOURCE_LABELS[source], zorder=3)
-        ax.annotate(f"{acc[-1]:.1f}%", (ks[-1], acc[-1]), xytext=(8, 0), textcoords="offset points",
-                    va="center", fontsize=9, color=INK_2)
+        ends.append([ks[-1] * dodge, acc[-1]])
     if baseline is not None:
         name, value = baseline
         ax.axhline(100 * value, color=INK_2, linewidth=1.5, linestyle=(0, (6, 4)), zorder=2)
@@ -159,6 +177,7 @@ def plot_accuracy_vs_k(df: pd.DataFrame, path: Path, title: str | None = None,
         ax.set_xticks(ticks, [str(k) for k in ticks])
         ax.minorticks_off()
         ax.set_xlim(min(ticks) / 1.25, max(ticks) * 1.6)
+    _end_labels(ax, ends)
     ax.set_xlabel("Vocabulary size k (number of visual words, log scale)")
     ax.set_ylabel("Test accuracy (%)")
     # Legend in one row above the plot area, so it can never cover data or the baseline line.

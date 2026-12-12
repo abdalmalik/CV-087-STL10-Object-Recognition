@@ -1,0 +1,429 @@
+{
+  "run_name": "default_labeled_k50_full_linear",
+  "experiment": "default",
+  "method": "dense_sift_bovw_svm",
+  "source": "labeled",
+  "k": 50,
+  "protocol": "full",
+  "kernel": "linear",
+  "n_descriptors": 100000,
+  "class_names": [
+    "airplane",
+    "bird",
+    "car",
+    "cat",
+    "deer",
+    "dog",
+    "horse",
+    "monkey",
+    "ship",
+    "truck"
+  ],
+  "accuracy_mean": 0.36525,
+  "accuracy_std": null,
+  "accuracy_se": 0.0053833358326877585,
+  "macro_f1_mean": 0.34918429999870343,
+  "macro_f1_std": null,
+  "per_class_accuracy": {
+    "airplane": 0.53375,
+    "bird": 0.4125,
+    "car": 0.58625,
+    "cat": 0.14,
+    "deer": 0.4025,
+    "dog": 0.09375,
+    "horse": 0.3775,
+    "monkey": 0.37,
+    "ship": 0.44,
+    "truck": 0.29625
+  },
+  "confusion_matrix": [
+    [
+      427,
+      50,
+      94,
+      3,
+      18,
+      5,
+      11,
+      7,
+      160,
+      25
+    ],
+    [
+      86,
+      330,
+      25,
+      36,
+      85,
+      26,
+      38,
+      154,
+      19,
+      1
+    ],
+    [
+      91,
+      19,
+      469,
+      9,
+      16,
+      5,
+      11,
+      12,
+      83,
+      85
+    ],
+    [
+      42,
+      158,
+      31,
+      112,
+      167,
+      41,
+      70,
+      146,
+      16,
+      17
+    ],
+    [
+      60,
+      87,
+      25,
+      43,
+      322,
+      18,
+      116,
+      73,
+      39,
+      17
+    ],
+    [
+      52,
+      144,
+      12,
+      62,
+      131,
+      75,
+      122,
+      154,
+      16,
+      32
+    ],
+    [
+      32,
+      55,
+      29,
+      25,
+      142,
+      38,
+      302,
+      99,
+      37,
+      41
+    ],
+    [
+      19,
+      142,
+      16,
+      66,
+      110,
+      32,
+      96,
+      296,
+      8,
+      15
+    ],
+    [
+      151,
+      29,
+      132,
+      4,
+      12,
+      5,
+      15,
+      4,
+      352,
+      96
+    ],
+    [
+      59,
+      12,
+      249,
+      7,
+      16,
+      13,
+      50,
+      15,
+      142,
+      237
+    ]
+  ],
+  "n_splits": 1,
+  "per_split": [
+    {
+      "accuracy": 0.36525,
+      "accuracy_se": 0.0053833358326877585,
+      "macro_f1": 0.34918429999870343,
+      "per_class_accuracy": {
+        "airplane": 0.53375,
+        "bird": 0.4125,
+        "car": 0.58625,
+        "cat": 0.14,
+        "deer": 0.4025,
+        "dog": 0.09375,
+        "horse": 0.3775,
+        "monkey": 0.37,
+        "ship": 0.44,
+        "truck": 0.29625
+      },
+      "confusion_matrix": [
+        [
+          427,
+          50,
+          94,
+          3,
+          18,
+          5,
+          11,
+          7,
+          160,
+          25
+        ],
+        [
+          86,
+          330,
+          25,
+          36,
+          85,
+          26,
+          38,
+          154,
+          19,
+          1
+        ],
+        [
+          91,
+          19,
+          469,
+          9,
+          16,
+          5,
+          11,
+          12,
+          83,
+          85
+        ],
+        [
+          42,
+          158,
+          31,
+          112,
+          167,
+          41,
+          70,
+          146,
+          16,
+          17
+        ],
+        [
+          60,
+          87,
+          25,
+          43,
+          322,
+          18,
+          116,
+          73,
+          39,
+          17
+        ],
+        [
+          52,
+          144,
+          12,
+          62,
+          131,
+          75,
+          122,
+          154,
+          16,
+          32
+        ],
+        [
+          32,
+          55,
+          29,
+          25,
+          142,
+          38,
+          302,
+          99,
+          37,
+          41
+        ],
+        [
+          19,
+          142,
+          16,
+          66,
+          110,
+          32,
+          96,
+          296,
+          8,
+          15
+        ],
+        [
+          151,
+          29,
+          132,
+          4,
+          12,
+          5,
+          15,
+          4,
+          352,
+          96
+        ],
+        [
+          59,
+          12,
+          249,
+          7,
+          16,
+          13,
+          50,
+          15,
+          142,
+          237
+        ]
+      ],
+      "n_test": 8000,
+      "split": "full",
+      "n_train": 5000,
+      "best_C": 0.01,
+      "cv_accuracy": 0.364,
+      "cv_scores": {
+        "1e-06": 0.31779999999999997,
+        "1e-05": 0.3308,
+        "0.0001": 0.3466,
+        "0.001": 0.3524,
+        "0.01": 0.364
+      },
+      "fit_seconds": 2.976,
+      "seconds": 9.22,
+      "vocabulary": {
+        "source": "labeled",
+        "k": 50,
+        "n_descriptors": 100000,
+        "n_images": 5000,
+        "descriptors_per_image": 20,
+        "wcss": 10952651776.0,
+        "wcss_per_descriptor": 109526.51776,
+        "n_iter": 7,
+        "empty_words": 0,
+        "cache_key": "09982a4b3c9d"
+      }
+    }
+  ],
+  "timings_s": {
+    "features": 0.01
+  },
+  "runtime_s": 9.2,
+  "peak_ram_main_mb": 604.6,
+  "timestamp": "2026-12-12T15:22:56+03:00",
+  "config": {
+    "experiment_name": "default",
+    "seed": 42,
+    "n_jobs": -1,
+    "log_level": "INFO",
+    "paths": {
+      "data_dir": "C:\\Users\\Abdal\\stl10_data",
+      "cache_dir": null,
+      "results_dir": "results"
+    },
+    "data": {
+      "protocol": "full",
+      "folds": null,
+      "train_per_class": null,
+      "test_per_class": null
+    },
+    "features": {
+      "step": 8,
+      "patch_sizes": [
+        16
+      ],
+      "sigma": 1.6,
+      "rootsift": false,
+      "chunk_size": 1000
+    },
+    "vocabulary": {
+      "source": "labeled",
+      "k": 50,
+      "k_sweep": [
+        50,
+        100,
+        200,
+        500,
+        1000,
+        2000
+      ],
+      "n_descriptors": 100000,
+      "n_unlabeled_images": 20000,
+      "kmeans": {
+        "batch_size": 4096,
+        "max_iter": 100,
+        "n_init": 3,
+        "max_no_improvement": 50,
+        "reassignment_ratio": 0.01
+      }
+    },
+    "encoding": {
+      "normalization": "l1",
+      "hellinger": false,
+      "pyramid_levels": 1,
+      "batch_images": 1000
+    },
+    "classifier": {
+      "kernel": "linear",
+      "standardize": true,
+      "c_grid": [
+        1e-06,
+        1e-05,
+        0.0001,
+        0.001,
+        0.01
+      ],
+      "c_grid_chi2": [
+        0.001,
+        0.01,
+        0.1,
+        1.0,
+        10.0
+      ],
+      "cv_folds": 5,
+      "max_iter": 5000
+    },
+    "baseline": {
+      "features": "tiny_image",
+      "tiny_size": 32,
+      "hist_bins": 8
+    },
+    "resolved_paths": {
+      "data_dir": "C:\\Users\\Abdal\\stl10_data",
+      "cache_dir": "C:\\Users\\Abdal\\stl10_data\\cache",
+      "results_dir": "C:\\Users\\Abdal\\OneDrive\\Desktop\\Object recognition on STL-10 with a visual vocabulary\\results"
+    }
+  },
+  "versions": {
+    "python": "3.14.7",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.10.0",
+    "opencv": "5.1.0",
+    "joblib": "1.6.0",
+    "matplotlib": "3.11.2",
+    "pandas": "3.1.2"
+  }
+}

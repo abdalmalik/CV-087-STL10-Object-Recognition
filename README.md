@@ -20,23 +20,64 @@ The same pipeline with a vocabulary built from the **labelled** training images 
 descriptors, same k-means settings) is the comparison the brief asks for; the vocabulary size
 k is swept from 50 to 2,000 words. A 32x32 raw-pixel baseline with a linear SVM gives the first number.
 
-## Status and first results
+## Status and results
 
-Steps 1 and 2 are complete. Steps 3–5 are implemented, covered by 39 unit tests and verified end to end on
-the real data. Measured on 2026-12-12 on this project's laptop (Intel i7-13700HX, 24 threads, 24 GB RAM,
-Python 3.14.7):
+Steps 1 and 2 are complete. Step 3 is implemented and covered by 39 unit tests. Step 4's sweep over vocabulary
+source and size has been run (results below). Measured on 2026-12-12 on this project's laptop (Intel
+i7-13700HX, 24 threads, 24 GB RAM, Python 3.14.7):
 
 | Run | Train / test images | Test accuracy (± binomial SE) | Macro-F1 | Wall time |
 |---|---|---|---|---|
 | Baseline: 32x32 grayscale pixels + linear SVM | 5,000 / 8,000 | 29.5% ± 0.5 | 0.274 | 2–2.5 min |
-| **BoVW: unlabelled vocabulary, k = 500, linear SVM** | 5,000 / 8,000 | **43.2% ± 0.6** | 0.422 | 20–45 s |
+| BoVW: unlabelled vocabulary, k = 500, linear SVM | 5,000 / 8,000 | 43.2% ± 0.6 | 0.422 | 20–45 s |
+| **BoVW: unlabelled vocabulary, k = 2000, linear SVM** | 5,000 / 8,000 | **44.6% ± 0.6** | 0.432 | 3–4 min |
+| BoVW: labelled vocabulary, k = 2000, linear SVM | 5,000 / 8,000 | 44.7% ± 0.6 | 0.432 | 2.7 min |
 | BoVW: labelled vocabulary, k = 500, official 10 folds | 1,000 per fold / 8,000 | 38.6% ± 0.9 (SD over folds) | 0.370 | 49 s |
 | Smoke test (`quick.yaml`): baseline | 1,000 / 1,000 | 28.6% ± 1.4 | 0.264 | 8 s |
 | Smoke test (`quick.yaml`): BoVW, unlabelled, k = 100 | 1,000 / 1,000 | 34.2% ± 1.5 | 0.329 | 6 s |
 
-Chance is 10%. Repeated runs gave identical accuracies (everything is seeded). Wall times varied by up to 2x
-with machine load. Step 4's labelled-vs-unlabelled comparison over k = 50…2000 is the next run (step 10
-of the guide below). Outputs are in `results/` (see step 11).
+Chance is 10%. Repeated runs gave identical accuracies, because everything is seeded. Wall times varied by up
+to 2x with machine load. Outputs are in `results/` (see step 11 of the guide).
+
+### Step 4: labelled vs unlabelled vocabulary, and the effect of vocabulary size
+
+These runs come from `python scripts/run_experiments.py`: 12 runs in 12 min 43 s. All use the `full` protocol (train
+5,000 / test 8,000) and a linear SVM whose C is tuned by 5-fold CV in every run. Both vocabularies are built
+from exactly 100,000 descriptors with identical k-means settings.
+
+| k (visual words) | 50 | 100 | 200 | 500 | 1000 | 2000 |
+|---|---|---|---|---|---|---|
+| Unlabelled vocabulary | 36.60% | 39.44% | 41.17% | 43.23% | 43.64% | 44.62% |
+| Labelled vocabulary | 36.52% | 39.95% | 41.98% | 43.65% | 43.85% | 44.70% |
+| Difference, labelled − unlabelled: test images (points) | −6 (−0.1) | +41 (+0.5) | +64 (+0.8) | +34 (+0.4) | +17 (+0.2) | +6 (+0.1) |
+| Best C (unlabelled / labelled) | 0.01 / 0.01 | 0.01 / 0.001 | 1e-4 / 1e-4 | 1e-4 / 1e-4 | 1e-5 / 1e-5 | 1e-5 / 1e-5 |
+
+Each accuracy has a binomial standard error of about ±0.55 points (8,000 test images).
+
+![Test accuracy against vocabulary size](results/figures/accuracy_vs_k.png)
+
+The two curves are drawn slightly left and right of each k so that their error bars do not overlap.
+
+What the numbers show:
+
+* **More visual words help, with diminishing returns.** Accuracy rises 8 points from k = 50 to 2000, but only
+  1.0–1.4 points from 500 to 2000. Every BoVW run beats the raw-pixel baseline (29.5%) by 7–15 points.
+* **The unlabelled vocabulary is practically as good as the labelled one.** At every k the two differ by at most
+  64 of the 8,000 test images (0.8 points); at k = 50 and 2000 the difference is just 6 images. That is small
+  next to the effect of k (8 points) and the gain over the baseline (7–15 points). Each vocabulary also fits its
+  own descriptor sample about equally well: the k-means error per descriptor differs by about 1% at most
+  (81,557 vs 82,333 at k = 500). So the vocabulary can be learned from unlabelled images with almost no loss,
+  which is the point of the brief.
+* **Labelled is slightly ahead at k = 100–1000 (by 17–64 images).** One possible reason is that the labelled
+  images match the test classes more closely: the unlabelled set also contains other animals and vehicles.
+  Whether the gap is more than chance needs a paired test on the same test images (McNemar's test), which has
+  not been run yet.
+* **Confusions (k = 2000, unlabelled; `results/figures/confusion_matrix_default_unlabeled_k2000_full_linear.png`):**
+  * vehicles are mixed up with vehicles: truck → car 29.5%, truck → ship 22.2%, airplane → ship 19.5%;
+  * animals are mixed up with animals: dog → monkey 24.1%, cat → deer 22.2%, cat → monkey 22.0%;
+  * dog (16.2%) and cat (20.4%) are the hardest classes; car (70.0%) and ship (66.0%) are the easiest.
+
+  A bag of words throws away the spatial layout, so classes with similar local textures get confused.
 
 ## Project structure
 
@@ -270,15 +311,17 @@ python scripts/run_experiments.py
 Runs k = 50, 100, 200, 500, 1000, 2000 for both vocabulary sources (12 runs) and writes
 `results/tables/vocab_size_results.csv` and `results/figures/accuracy_vs_k.png` (plus a confusion matrix per run).
 
-* **Time (measured here, 24 threads):** about 15–20 s per run for k = 50–100, 30 s for k = 500, and 3.9 min for
-  k = 2000 (k-means 29 s + C search 2 min 40 s). From those runs, the whole sweep should take about 15 min here
-  (estimate; k = 200 and 1000 were not timed). On a 4-core laptop expect roughly 1–1.5 h (estimate: the C search,
-  which dominates, runs 25 fits in parallel).
+* **Time (measured here, 24 threads):** **the whole sweep took 12 min 43 s.** Per run: 9–15 s for k = 50–100,
+  24 s for k = 200, 38–52 s for k = 500, 93–95 s for k = 1000, and 2.7–3.3 min for k = 2000. Four unlabelled
+  vocabularies (k = 50, 100, 500, 2000) were reused from earlier runs; building them adds roughly half a minute
+  (k = 2000 alone took 29 s). On a 4-core laptop expect roughly 1–1.5 h (estimate: the C search, which dominates,
+  runs 25 fits in parallel).
 * **RAM:** peak 0.6 GB in the main process for k = 2000, plus about 150 MB per worker.
-* **Disk:** about 30 MB more (vocabularies, models, figures).
+* **Disk:** about 15 MB more (measured: `results/` 7 MB including the models, plus a few MB of cached vocabularies).
 * **Lighter:** `--k-list 50 100 200 500` (skips the two slowest vocabularies), or fewer C values (see below).
-* For k = 50–100 the log says the best C is at the top of the grid. There, C = 0.1 and 1 gave the same CV accuracy
-  (+0.1 points, measured), so that message can be ignored.
+* Three runs log a WARNING that the best C (0.01) is at the top of the grid: unlabelled k = 50 and 100, and
+  labelled k = 50. All three were re-run with C = 0.1 and 1 added: CV accuracy stayed level (within 0.1 points),
+  so the warning can be ignored here.
 
 Features and vocabularies are cached, so if it is interrupted just start it again with
 `--skip-existing` to continue where it stopped:

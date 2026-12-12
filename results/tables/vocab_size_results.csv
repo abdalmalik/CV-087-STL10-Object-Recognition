@@ -1,2 +1,13 @@
 run_name,experiment,source,k,protocol,kernel,n_descriptors,n_vocab_images,n_splits,accuracy_mean,accuracy_std,accuracy_se,macro_f1_mean,best_C,wcss_per_descriptor,runtime_s,timestamp
-default_unlabeled_k500_full_linear,default,unlabeled,500,full,linear,100000,20000,1,0.43225,,0.00554,0.42193,0.0001,81556.75,43.2,2026-12-12T15:01:54+03:00
+default_unlabeled_k50_full_linear,default,unlabeled,50,full,linear,100000,20000,1,0.366,,0.00539,0.34857,0.01,108680.42,10.6,2026-12-12T15:16:27+03:00
+default_unlabeled_k100_full_linear,default,unlabeled,100,full,linear,100000,20000,1,0.39437,,0.00546,0.37993,0.01,99228.44,11.2,2026-12-12T15:16:41+03:00
+default_unlabeled_k200_full_linear,default,unlabeled,200,full,linear,100000,20000,1,0.41175,,0.0055,0.3962,0.0001,90944.84,23.5,2026-12-12T15:17:07+03:00
+default_unlabeled_k500_full_linear,default,unlabeled,500,full,linear,100000,20000,1,0.43225,,0.00554,0.42193,0.0001,81556.75,38.1,2026-12-12T15:17:48+03:00
+default_unlabeled_k1000_full_linear,default,unlabeled,1000,full,linear,100000,20000,1,0.43638,,0.00554,0.41795,1e-05,75187.4,92.6,2026-12-12T15:19:23+03:00
+default_unlabeled_k2000_full_linear,default,unlabeled,2000,full,linear,100000,20000,1,0.44625,,0.00556,0.43216,1e-05,69326.05,197.3,2026-12-12T15:22:43+03:00
+default_labeled_k50_full_linear,default,labeled,50,full,linear,100000,5000,1,0.36525,,0.00538,0.34918,0.01,109526.52,9.2,2026-12-12T15:22:56+03:00
+default_labeled_k100_full_linear,default,labeled,100,full,linear,100000,5000,1,0.3995,,0.00548,0.38374,0.001,100252.35,14.6,2026-12-12T15:23:13+03:00
+default_labeled_k200_full_linear,default,labeled,200,full,linear,100000,5000,1,0.41975,,0.00552,0.40458,0.0001,91757.92,23.6,2026-12-12T15:23:40+03:00
+default_labeled_k500_full_linear,default,labeled,500,full,linear,100000,5000,1,0.4365,,0.00554,0.42543,0.0001,82333.45,51.6,2026-12-12T15:24:34+03:00
+default_labeled_k1000_full_linear,default,labeled,1000,full,linear,100000,5000,1,0.4385,,0.00555,0.42176,1e-05,75741.94,94.6,2026-12-12T15:26:12+03:00
+default_labeled_k2000_full_linear,default,labeled,2000,full,linear,100000,5000,1,0.447,,0.00556,0.43159,1e-05,69226.94,163.3,2026-12-12T15:28:58+03:00

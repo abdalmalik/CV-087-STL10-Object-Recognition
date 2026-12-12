@@ -4,7 +4,7 @@ dense SIFT -> k-means vocabulary (unlabelled or labelled images) -> BoVW
 histograms -> SVM (C tuned by CV on training data) -> test-set evaluation.
 
 Examples:
-    python scripts/train.py --config configs/quick.yaml       # smoke test, ~1 minute
+    python scripts/train.py --config configs/quick.yaml       # smoke test, about 10 s
     python scripts/train.py                                   # default: unlabelled vocabulary, k=500
     python scripts/train.py --vocab-source labeled --k 1000
     python scripts/train.py --protocol folds --n-jobs 4
