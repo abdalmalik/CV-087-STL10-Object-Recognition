@@ -1,0 +1,69 @@
+# Full experiment settings (COM404 CV-087).
+# Any value can be overridden on the command line, e.g.
+#   python scripts/train.py --k 1000 --vocab-source labeled
+#   python scripts/train.py --set vocabulary.n_descriptors=50000
+
+experiment_name: default
+seed: 42
+n_jobs: -1            # -1 = all CPU cores; use 2-4 on a laptop that runs out of RAM
+log_level: INFO
+
+paths:
+  data_dir: data      # overridden by the STL10_DATA_DIR environment variable or --data-dir
+  cache_dir: null     # null -> <data_dir>/cache (features + vocabularies)
+  results_dir: results
+
+data:
+  protocol: full      # full  = train on all 5,000 labelled images, test on 8,000
+                      # folds = official STL-10 protocol: 10 x (train on 1,000 / test on 8,000)
+  folds: null         # folds protocol only: null = all ten, or e.g. [0, 1, 2]
+  train_per_class: null   # keep null for real results (subsets are for smoke tests)
+  test_per_class: null
+
+features:             # dense SIFT (Lecture 5 descriptor on a regular grid)
+  step: 8             # grid spacing in pixels -> 11 x 11 = 121 descriptors per 96x96 image
+  patch_sizes: [16]   # descriptor support in pixels (4 x 4 cells of 4 px); several = multi-scale
+  sigma: 1.6          # SIFT base smoothing (OpenCV default)
+  rootsift: false     # optional RootSIFT (Arandjelovic & Zisserman 2012); off for the brief
+  chunk_size: 1000
+
+vocabulary:           # k-means visual vocabulary (Lecture 12)
+  source: unlabeled   # unlabeled = main method; labeled = comparison
+  k: 500              # number of visual words for a single run
+  k_sweep: [50, 100, 200, 500, 1000, 2000]   # used by scripts/run_experiments.py
+  n_descriptors: 100000      # SAME for both sources (fair comparison). Folds protocol: <= 121,000
+  n_unlabeled_images: 20000  # unlabelled images the descriptors are drawn from (max 100,000)
+  kmeans:
+    batch_size: 4096
+    max_iter: 100
+    n_init: 3
+    # Stop after this many mini-batches without improvement. sklearn's default (10) stopped
+    # after ~3 passes; 50 lowers the k-means objective (WCSS) and raises CV accuracy, for ~1 s more.
+    max_no_improvement: 50
+    reassignment_ratio: 0.01
+
+encoding:             # bag-of-visual-words histogram
+  normalization: l1   # l1 (as in the brief) | l2 | none
+  hellinger: false    # optional sqrt (power) normalisation
+  pyramid_levels: 1   # 1 = plain BoVW (as in the brief); 2 = add a 2x2 spatial pyramid (implemented, optional)
+  batch_images: 1000
+
+classifier:           # SVM (Lecture 11), C chosen by cross-validation on training data only
+  kernel: linear      # linear | chi2 (exact, precomputed kernel) | chi2_approx (AdditiveChi2Sampler)
+  standardize: true   # StandardScaler inside the pipeline (linear kernel only)
+  # Log-spaced grid for the linear SVM on standardised features. The best C depends strongly on k
+  # (measured): k=2000 -> 1e-5, k=500 -> 1e-4, raw pixels -> 1e-4, while k=50/100 pick the top
+  # value 0.01 (C = 0.1 and 1 gave only +0.1 points of CV accuracy there, so that edge warning can be
+  # ignored). More visual words = more weights to fit = more regularisation (smaller C) needed.
+  # C = 0.1 is left out: never useful, and it is by far the slowest fit for large vocabularies.
+  c_grid: [0.000001, 0.00001, 0.0001, 0.001, 0.01]
+  # Used instead of c_grid by the chi2 / chi2_approx kernels. They see unstandardised histograms,
+  # so C is on another scale (measured on the quick subset: best C = 0.01 for chi2, 0.1 for chi2_approx).
+  c_grid_chi2: [0.001, 0.01, 0.1, 1.0, 10.0]
+  cv_folds: 5
+  max_iter: 5000
+
+baseline:             # Step 2 baseline (kept for comparison)
+  features: tiny_image   # tiny_image = 32x32 grayscale pixels | color_hist = 8x8x8 RGB histogram
+  tiny_size: 32
+  hist_bins: 8

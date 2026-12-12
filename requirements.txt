@@ -1,0 +1,14 @@
+# Pinned, tested versions (Windows 11, CPython 3.14.7, Dec 2026).
+# These pins need Python >= 3.12 (numpy/scipy/scikit-learn dropped 3.11).
+# Install with:  .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+numpy==2.5.5
+scipy==1.18.1
+scikit-learn==1.10.0
+opencv-python==5.1.0.95
+matplotlib==3.11.2
+pandas==3.1.2
+PyYAML==6.0.4
+joblib==1.6.0
+tqdm==4.70.1
+requests==2.34.2
+pytest==9.2.0

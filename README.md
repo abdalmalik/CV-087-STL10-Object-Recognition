@@ -1,0 +1,395 @@
+# CV-087: Object recognition on STL-10 with a visual vocabulary
+
+COM404 Computer Vision course project (Al-Farabi University). A purely **classical** pipeline:
+no deep learning and no pretrained CNN features anywhere.
+
+**Problem (brief).** STL-10 has few labelled images (500 per class) but 100,000 unlabelled ones:
+build the visual vocabulary from the unlabelled data.
+
+```
+96x96 RGB image -> grayscale
+  -> dense SIFT: 121 patches of 16x16 px every 8 px, 128-D each          (Lecture 5)
+  -> nearest visual word; vocabulary = k-means centres of descriptors
+     sampled from UNLABELLED images (MiniBatchKMeans, k-means++)         (Lecture 12)
+  -> k-bin bag-of-visual-words histogram, L1-normalised                  (Lecture 12)
+  -> linear SVM, C chosen by 5-fold CV on the training images only       (Lecture 11)
+  -> accuracy, per-class accuracy, macro-F1, confusion matrix
+```
+
+The same pipeline with a vocabulary built from the **labelled** training images (same number of
+descriptors, same k-means settings) is the comparison the brief asks for; the vocabulary size
+k is swept from 50 to 2,000 words. A 32x32 raw-pixel baseline with a linear SVM gives the first number.
+
+## Status and first results
+
+Steps 1 and 2 are complete. Steps 3–5 are implemented, covered by 39 unit tests and verified end to end on
+the real data. Measured on 2026-12-12 on this project's laptop (Intel i7-13700HX, 24 threads, 24 GB RAM,
+Python 3.14.7):
+
+| Run | Train / test images | Test accuracy (± binomial SE) | Macro-F1 | Wall time |
+|---|---|---|---|---|
+| Baseline: 32x32 grayscale pixels + linear SVM | 5,000 / 8,000 | 29.5% ± 0.5 | 0.274 | 2–2.5 min |
+| **BoVW: unlabelled vocabulary, k = 500, linear SVM** | 5,000 / 8,000 | **43.2% ± 0.6** | 0.422 | 20–45 s |
+| BoVW: labelled vocabulary, k = 500, official 10 folds | 1,000 per fold / 8,000 | 38.6% ± 0.9 (SD over folds) | 0.370 | 49 s |
+| Smoke test (`quick.yaml`): baseline | 1,000 / 1,000 | 28.6% ± 1.4 | 0.264 | 8 s |
+| Smoke test (`quick.yaml`): BoVW, unlabelled, k = 100 | 1,000 / 1,000 | 34.2% ± 1.5 | 0.329 | 6 s |
+
+Chance is 10%. Repeated runs gave identical accuracies (everything is seeded). Wall times varied by up to 2x
+with machine load. Step 4's labelled-vs-unlabelled comparison over k = 50…2000 is the next run (step 10
+of the guide below). Outputs are in `results/` (see step 11).
+
+## Project structure
+
+```
+.
+├── README.md                  this file: overview + Windows run guide
+├── pyproject.toml             package metadata (pip install -e .)
+├── requirements.txt           pinned, tested versions
+├── configs/
+│   ├── default.yaml           full experiment settings
+│   └── quick.yaml             smoke test (subsets, small k) -> results/quick/
+├── src/stl10_bovw/
+│   ├── config.py              YAML -> validated dataclasses, env vars, CLI overrides
+│   ├── data.py                download (resumable), MD5, safe extraction, memmap loading, folds
+│   ├── features.py            dense SIFT grid + chunked disk cache; baseline features
+│   ├── vocabulary.py          fair descriptor sampling + MiniBatchKMeans vocabularies
+│   ├── encoding.py            nearest-word assignment, BoVW histograms (+ optional pyramid)
+│   ├── classifier.py          SVM pipelines (linear / chi2 / chi2_approx), CV tuning of C
+│   ├── evaluation.py          accuracy, per-class accuracy, macro-F1, confusion matrices
+│   ├── plotting.py            sample grids, confusion matrix, accuracy-vs-k figures
+│   ├── pipeline.py            end-to-end runs shared by all scripts and the smoke test
+│   └── utils.py               logging, seeding, timing, hashing, JSON helpers
+├── scripts/
+│   ├── download_data.py       Step 1: download + verify STL-10
+│   ├── explore_data.py        Step 1: 50-sample grid + class counts
+│   ├── run_baseline.py        Step 2: tiny-image / colour-histogram baseline
+│   ├── train.py               one full run: features -> vocab -> BoVW -> SVM -> eval
+│   └── run_experiments.py     Step 4: k sweep x {labelled, unlabelled}
+├── tests/                     pytest on synthetic STL-10-format data (no download needed)
+├── docs/problem_statement.md  3-line problem statement (draft)
+├── data/                      default data folder (git-ignored; better: STL10_DATA_DIR)
+└── results/                   figures/, tables/, metrics/ (+ models/, logs/, quick/ git-ignored)
+```
+
+`pipeline.py` is the one addition to the suggested layout: it holds the end-to-end run so that
+`train.py`, `run_experiments.py`, `run_baseline.py` and the smoke test all execute identical code.
+`tests/test_config.py` (configuration system) and `tests/test_classifier.py` (C search, χ² kernels) are extra
+test files.
+
+## Step-by-step: run training locally (Windows PowerShell)
+
+All commands are for **Windows PowerShell 5.1** (no `&&`). Each block is one command.
+
+### 1. Prerequisites
+
+* **Python 3.12, 3.13 or 3.14** (tested with 3.14.7). Check what you have:
+
+  ```powershell
+  py -0p
+  ```
+
+  If none of these versions is listed, install one (then open a new terminal):
+
+  ```powershell
+  winget install --id Python.Python.3.12 -e --source winget
+  ```
+
+* **Git** (only needed for version control, not to run the code):
+
+  ```powershell
+  winget install --id Git.Git -e --source winget
+  ```
+
+* **Disk:** about 6 GB for the dataset (2.6 GB archive + 3.1 GB extracted; `--delete-archive` frees 2.6 GB)
+  plus about 0.5 GB of feature caches. Put it **outside OneDrive** (step 5).
+* **RAM:** 8 GB is enough. A run's main process peaks at 0.3–0.8 GB; each parallel worker adds about 150 MB.
+
+### 2. Open PowerShell in the project folder
+
+In File Explorer, right-click the project folder and choose **Open in Terminal**, or:
+
+```powershell
+Set-Location "$env:OneDrive\Desktop\Object recognition on STL-10 with a visual vocabulary"
+```
+
+The path contains spaces, so always keep the quotes.
+
+### 3. Create and activate the virtual environment
+
+```powershell
+py -3.14 -m venv .venv
+```
+
+(Use `-3.12` or `-3.13` if that is the version you have.)
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell answers *"running scripts is disabled on this system"*, allow local scripts for your
+user once, then run `Activate.ps1` again:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+The prompt now starts with `(.venv)`. Every later command assumes the venv is active. (Without
+activating, replace `python` by `.\.venv\Scripts\python.exe`.)
+
+### 4. Install dependencies
+
+```powershell
+python -m pip install --upgrade pip
+```
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+```powershell
+python -m pip install -e .
+```
+
+Check the installation (all 39 tests use small synthetic images, so no download is needed):
+
+```powershell
+python -m pytest -q
+```
+
+Expected: `39 passed` in under a minute.
+
+### 5. Download and verify the dataset (optionally outside OneDrive)
+
+Keep the data out of OneDrive (it would try to upload ~6 GB). Set the data folder once for your user:
+
+```powershell
+setx STL10_DATA_DIR "$HOME\stl10_data"
+```
+
+`setx` only affects **new** terminals: close PowerShell, open it again in the project folder and
+re-activate the venv (step 3). Then:
+
+```powershell
+python scripts/download_data.py
+```
+
+* Downloads `stl10_binary.tar.gz` (2.64 GB) from the official STL-10 site with a progress bar,
+  checks its MD5, extracts only the 7 expected files and verifies byte sizes, labels and folds.
+* **Interrupted?** Run the same command again: it resumes where it stopped. Once verified, re-running does nothing.
+* **Time:** depends on your connection: about 45 min at 1 MB/s, 5 min at 10 MB/s (35 min here). The checksum and
+  extraction then take about 15 s on an SSD. **Disk:** 2.6 GB + 3.1 GB; add `--delete-archive` to remove the
+  archive afterwards. **RAM:** negligible (streamed).
+* One-off different folder: `python scripts/download_data.py --data-dir "D:\stl10"` (also works for every other script).
+* Already downloaded into `.\data`? Move the whole `data` folder to e.g. `$HOME\stl10_data` and set
+  `STL10_DATA_DIR` as above; nothing needs to be re-downloaded.
+
+### 6. Explore the data (Step 1)
+
+```powershell
+python scripts/explore_data.py
+```
+
+Saves `results/figures/samples_grid.png` (50 random labelled images with class names),
+`results/figures/unlabeled_samples_grid.png` and `results/tables/class_distribution.csv`, and prints
+the class counts. Takes a few seconds. Check that the images are upright and not mirrored. Then
+edit `docs/problem_statement.md`.
+
+### 7. Run the baseline (Step 2)
+
+```powershell
+python scripts/run_baseline.py
+```
+
+32x32 grayscale pixels + standardised linear SVM (C tuned by 5-fold CV on the 5,000 training images, then
+tested once on the 8,000 test images).
+
+* **Measured:** 29.5% test accuracy in 2–2.5 min (C search 1 min 50 s – 2 min 20 s, best C = 1e-4); peak RAM
+  0.8 GB in the main process plus about 150 MB per worker.
+* Almost all of the time goes into the C search: on 1,024 raw-pixel dimensions the larger C values (0.001, 0.01)
+  need many solver iterations. On a 4-core laptop, expect roughly 5–10 min (estimate).
+* **Lighter:** `python scripts/run_baseline.py --set "classifier.c_grid=[0.00001,0.0001,0.001]"`, or add
+  `--n-jobs 4` to save RAM.
+* Colour-histogram variant: `python scripts/run_baseline.py --features color_hist`.
+
+### 8. Run the quick smoke test
+
+```powershell
+python scripts/train.py --config configs/quick.yaml
+```
+
+Same pipeline on 1,000 training / 1,000 test images with a 100-word vocabulary; results go to
+`results/quick/`. The **first** run also extracts dense SIFT for all 13,000 labelled images and
+2,000 unlabelled ones and caches it (every later run reuses the cache).
+
+* **Measured:** the first run took 7 s. Dense SIFT for 15,000 images took 2.4 s with 24 workers; single-threaded
+  it is about 1 ms per image, so expect under a minute anywhere. The cache is 222 MB. Later runs take about 6 s.
+  Peak RAM 0.3 GB + workers.
+* **Expected output:** about 34% accuracy (the baseline on the same 1,000/1,000 subset: about 29%). Anything near
+  10% means something is broken (see Troubleshooting).
+* Quick baseline: `python scripts/run_baseline.py --config configs/quick.yaml`.
+* Quick version of the Step 4 sweep (6 small runs, about 10 s):
+  `python scripts/run_experiments.py --config configs/quick.yaml`.
+
+### 9. Run the full training (default config, unlabelled vocabulary)
+
+```powershell
+python scripts/train.py
+```
+
+Unlabelled vocabulary with k = 500 words built from 100,000 descriptors of 20,000 unlabelled images,
+trained on all 5,000 labelled images, tested on all 8,000 test images.
+
+* **Measured:** about 25 s on the first run: dense SIFT of 18,000 more unlabelled images 3 s, k-means 2 s,
+  encoding 2 s, C search (5 values x 5 folds) 13 s. Peak RAM 0.35 GB in the main process. Features
+  and vocabulary are cached, so a rerun takes 18–45 s, depending on machine load.
+* **Result:** 43.2% test accuracy (macro-F1 0.42) against 29.5% for the baseline. The hardest classes are dog
+  (18%) and cat (22%); the easiest are car, ship and airplane (60–65%).
+* **Lighter:** `--n-jobs 4`, or a smaller vocabulary (`--k 200`).
+
+Other single runs, for example:
+
+```powershell
+python scripts/train.py --vocab-source labeled --k 1000
+```
+
+```powershell
+python scripts/train.py --kernel chi2_approx
+```
+
+The second SVM option, a χ² kernel, works on the unstandardised histograms and searches `classifier.c_grid_chi2`
+instead of `c_grid`. `chi2` is the exact kernel (precomputed; its memory grows with the square of the number of
+training images: 5,000² × 8 bytes = 0.2 GB). `chi2_approx` is the fast explicit-feature-map version.
+On the quick subset (k = 100) both beat the linear SVM: chi2 37.0%, chi2_approx 38.1%, linear 34.2%.
+
+### 10. Labelled vs unlabelled comparison and the vocabulary-size sweep (Step 4)
+
+```powershell
+python scripts/run_experiments.py
+```
+
+Runs k = 50, 100, 200, 500, 1000, 2000 for both vocabulary sources (12 runs) and writes
+`results/tables/vocab_size_results.csv` and `results/figures/accuracy_vs_k.png` (plus a confusion matrix per run).
+
+* **Time (measured here, 24 threads):** about 15–20 s per run for k = 50–100, 30 s for k = 500, and 3.9 min for
+  k = 2000 (k-means 29 s + C search 2 min 40 s). From those runs, the whole sweep should take about 15 min here
+  (estimate; k = 200 and 1000 were not timed). On a 4-core laptop expect roughly 1–1.5 h (estimate: the C search,
+  which dominates, runs 25 fits in parallel).
+* **RAM:** peak 0.6 GB in the main process for k = 2000, plus about 150 MB per worker.
+* **Disk:** about 30 MB more (vocabularies, models, figures).
+* **Lighter:** `--k-list 50 100 200 500` (skips the two slowest vocabularies), or fewer C values (see below).
+* For k = 50–100 the log says the best C is at the top of the grid. There, C = 0.1 and 1 gave the same CV accuracy
+  (+0.1 points, measured), so that message can be ignored.
+
+Features and vocabularies are cached, so if it is interrupted just start it again with
+`--skip-existing` to continue where it stopped:
+
+```powershell
+python scripts/run_experiments.py --skip-existing
+```
+
+The official 10-fold protocol (mean +/- std over the predefined folds; the labelled vocabulary is
+rebuilt from each fold's 1,000 images):
+
+```powershell
+python scripts/run_experiments.py --protocol folds
+```
+
+That trains 10 SVMs per run instead of 1, each on 1,000 images, and the labelled source builds 10 vocabularies.
+
+* **Measured:** a labelled k = 500 folds run took 49 s here and gave 38.6% ± 0.9 (mean ± SD over the 10 folds).
+* **Whole folds sweep:** expect about 20–30 min here (estimate). The labelled k = 2000 run alone needs 10 k-means
+  runs of about 30 s each.
+* Accuracies are lower than with `full` because each SVM sees only 1,000 training images.
+
+### 11. Where to find the results
+
+| What | Where |
+|---|---|
+| Accuracy of both vocabularies, every k (one row per run) | `results/tables/vocab_size_results.csv` |
+| Effect of vocabulary size (labelled vs unlabelled curves, baseline line) | `results/figures/accuracy_vs_k.png` |
+| Confusion matrix of each run (figure, raw CSV, row-normalised CSV) | `results/figures/confusion_matrix_<run>.png`, `results/tables/confusion_matrix_<run>*.csv` |
+| All metrics + full config + library versions + timestamp | `results/metrics/<run>.json` |
+| Baseline results | `results/tables/baseline_results.csv`, `results/metrics/default_baseline_*.json` |
+| Trained vocabularies + SVMs (git-ignored) | `results/models/<run>.joblib` |
+| Logs (git-ignored) | `results/logs/` |
+
+Run names look like `default_unlabeled_k500_full_linear` (experiment, source, k, protocol, kernel).
+Smoke-test outputs live under `results/quick/` with the same layout.
+
+### Making a run lighter (slow laptop or little RAM)
+
+| Knob | Effect | Example |
+|---|---|---|
+| fewer workers | less RAM (each worker holds ~150 MB) | `--n-jobs 2` |
+| fewer unlabelled images | faster first feature extraction, smaller cache | `--set vocabulary.n_unlabeled_images=10000` |
+| fewer k-means descriptors (applies to both sources) | faster k-means, less RAM | `--set vocabulary.n_descriptors=50000` |
+| smaller / fewer vocabularies | faster k-means, encoding and SVM | `--k 200` or `--k-list 50 100 200 500` |
+| fewer C values / CV folds | faster SVM tuning (the C search is the slowest part of every run) | `--set "classifier.c_grid=[0.00001,0.0001,0.001]"`, `--set classifier.cv_folds=3` |
+
+Any value in the YAML files can be overridden with `--set section.key=value` (quote it when the value contains
+commas or brackets). The effective configuration is saved in each run's `results/metrics/<run>.json`.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `pip` tries to **build numpy/opencv from source** or fails with a compiler error | Your Python is too new/old for the pinned wheels. Use Python 3.12-3.14 (`py -0p`), delete `.venv` and recreate it with `py -3.12 -m venv .venv`. |
+| `ImportError: DLL load failed` for `cv2` | Use the pinned `opencv-python` (not `opencv-contrib-python` at the same time): `python -m pip uninstall -y opencv-contrib-python opencv-python`, then reinstall from `requirements.txt`. |
+| *"running scripts is disabled on this system"* when activating | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or skip activation and call `.\.venv\Scripts\python.exe` directly. |
+| `ModuleNotFoundError: No module named 'stl10_bovw'` | Activate the venv and run `python -m pip install -e .` (the scripts also fall back to `src/`). |
+| **`Dataset not found`** | Run `python scripts/download_data.py`, or point `STL10_DATA_DIR` / `--data-dir` to the folder that contains `raw\stl10_binary`. Check the value with `$env:STL10_DATA_DIR`. A terminal opened before `setx` (or inside another app that was already running) keeps the old value: open a new one, or set it for this session with `$env:STL10_DATA_DIR = "$HOME\stl10_data"`. |
+| Download stops / `MD5 mismatch` | Re-run the download script (it resumes). On MD5 mismatch delete `<data_dir>\raw\stl10_binary.tar.gz` and run it again. |
+| **Out of memory** (`MemoryError`, laptop freezes) during k-means, encoding or SVM tuning | Use `--n-jobs 2`, lower `vocabulary.n_descriptors` (e.g. 50000) and/or `vocabulary.n_unlabeled_images`, and avoid k > 1000 on 8 GB machines. Close browsers. |
+| **OneDrive**: `PermissionError` / *file in use* while writing results, or the PC slows down while syncing | Keep data and caches outside OneDrive (`STL10_DATA_DIR`). Pause OneDrive syncing during long runs (OneDrive icon -> Pause syncing). If `.venv` sync causes trouble, create the venv outside OneDrive (e.g. `py -3.14 -m venv "$HOME\venvs\stl10"`) and activate that one instead. |
+| Path too long errors | Windows long paths are usually enabled; otherwise run once as administrator: `New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force`, or move the project to a shorter path such as `C:\cv087`. |
+| Worker crash (`BrokenProcessPool`, `TerminatedWorkerError`) | Usually out of memory in a worker: lower `--n-jobs`. |
+| Results look wrong (near 10% = chance) | Run `python -m pytest -q`; check `results/figures/samples_grid.png` (images upright?). The tests cover the image transpose, the 1..10 -> 0..9 label shift and histogram normalisation. |
+| First run is slow, later runs fast | Expected: dense SIFT descriptors and vocabularies are cached under `<data_dir>\cache`. Delete that folder to free disk space (it is rebuilt when needed). |
+
+## Design notes (why each step is done this way)
+
+* **Dense grid instead of the DoG detector (L5).** The detector keeps few, high-contrast blobs on a
+  96x96 image; recognition works better when every region votes, so SIFT descriptors are computed on a
+  regular grid (11 x 11 = 121 patches). Orientation assignment is skipped (upright SIFT): object
+  categories have a canonical orientation.
+* **Patch size vs OpenCV.** OpenCV's SIFT window is 6 x `KeyPoint.size` pixels wide, so a 16 px patch
+  uses `size = 16/6`. The common shortcut `KeyPoint(x, y, 16)` would make every "local" descriptor
+  cover the entire 96 px image. `tests/test_features.py` checks the support.
+* **Lossless compact cache.** OpenCV's SIFT values are whole numbers in 0..255, so descriptors are
+  stored as `uint8` (15.5 KB per image). The cache key is a hash of all feature parameters (and the
+  OpenCV version), so changing a parameter never reuses stale features.
+* **k-means vocabulary from unlabelled images (L12).** k-means needs no labels; each centre is a
+  prototype patch ("visual word"). MiniBatchKMeans with k-means++ seeding makes clustering 10^5
+  128-D vectors fast on a laptop and avoids poor local minima.
+* **Fair labelled/unlabelled comparison.** Both vocabularies are built by the same function from
+  *exactly* `vocabulary.n_descriptors` descriptors with the same k-means settings and seed; only
+  the image source differs. The labelled vocabulary uses exactly the labelled images the SVM trains on.
+* **L1 normalisation (L12).** Turns word counts into frequencies, so images with different numbers of
+  patches stay comparable. Optional Hellinger (square-root) mapping and a 2x2 spatial pyramid are
+  implemented but off by default.
+* **C by cross-validation (L11).** The soft-margin C trades margin width against training errors and is
+  chosen by stratified 5-fold CV on the training images only. Standardisation sits inside the sklearn
+  `Pipeline`, so it is re-fitted on each CV split. The test set is used once, for the final score.
+  The best C depends strongly on the vocabulary size. Measured: CV accuracy levels off from C ≈ 0.01 for
+  k = 50–100, the best C is 1e-4 for k = 500 and 1e-5 for k = 2000. More visual words mean more weights to fit,
+  so stronger regularisation pays off. That is why the grid spans 1e-6 to 0.1, and why C must be re-tuned
+  for every k rather than fixed once.
+* **Reproducibility.** Every random step has an explicit seed; each run saves its full configuration,
+  library versions and timestamp in `results/metrics/<run>.json`.
+
+## Version control (first commit)
+
+```powershell
+git init
+```
+
+```powershell
+git add .
+```
+
+```powershell
+git commit -m "Project foundation: data, dense SIFT BoVW pipeline, baseline, tests"
+```
+
+`.gitignore` excludes the data, caches, `.venv`, trained models, logs, smoke-test outputs and the
+course PDFs (lecture material should not be redistributed through a public repository).

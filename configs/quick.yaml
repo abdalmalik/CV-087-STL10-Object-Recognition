@@ -1,0 +1,58 @@
+# Tiny smoke test: same pipeline, small subsets and small vocabularies.
+# Finishes in about a minute once the dense-SIFT cache exists.
+# Results go to results/quick/ so they never overwrite real results.
+
+experiment_name: quick
+seed: 42
+n_jobs: -1
+log_level: INFO
+
+paths:
+  data_dir: data      # STL10_DATA_DIR / --data-dir still take precedence
+  cache_dir: null
+  results_dir: results/quick
+
+data:
+  protocol: full
+  folds: null
+  train_per_class: 100   # 1,000 training images
+  test_per_class: 100    # 1,000 test images
+
+features:             # identical to default.yaml, so the feature cache is shared
+  step: 8
+  patch_sizes: [16]
+  sigma: 1.6
+  rootsift: false
+  chunk_size: 1000
+
+vocabulary:
+  source: unlabeled
+  k: 100
+  k_sweep: [25, 50, 100]
+  n_descriptors: 20000
+  n_unlabeled_images: 2000
+  kmeans:
+    batch_size: 2048
+    max_iter: 50
+    n_init: 1
+    max_no_improvement: 50
+    reassignment_ratio: 0.01
+
+encoding:
+  normalization: l1
+  hellinger: false
+  pyramid_levels: 1
+  batch_images: 1000
+
+classifier:
+  kernel: linear
+  standardize: true
+  c_grid: [0.00001, 0.0001, 0.001, 0.01]   # raw pixels prefer small C, BoVW ~0.001
+  c_grid_chi2: [0.001, 0.01, 0.1, 1.0]     # chi2 / chi2_approx kernels (unstandardised histograms)
+  cv_folds: 3
+  max_iter: 5000
+
+baseline:
+  features: tiny_image
+  tiny_size: 32
+  hist_bins: 8

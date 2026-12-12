@@ -1,0 +1,2 @@
+run_name,experiment,source,k,protocol,kernel,n_descriptors,n_vocab_images,n_splits,accuracy_mean,accuracy_std,accuracy_se,macro_f1_mean,best_C,wcss_per_descriptor,runtime_s,timestamp
+default_unlabeled_k500_full_linear,default,unlabeled,500,full,linear,100000,20000,1,0.43225,,0.00554,0.42193,0.0001,81556.75,43.2,2026-12-12T15:01:54+03:00

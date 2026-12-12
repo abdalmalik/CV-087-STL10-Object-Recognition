@@ -1,0 +1,39 @@
+# --- Python -------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# --- Virtual environment ------------------------------------------------
+.venv/
+venv/
+
+# --- Data and caches (large: never commit) -------------------------------
+# The default data folder; point STL10_DATA_DIR outside OneDrive instead.
+# Everything in it is ignored except its README.
+data/*
+!data/README.md
+*.tar.gz
+*.part
+*.npy
+*.npz
+
+# --- Generated artefacts that should not be versioned ---------------------
+results/models/
+results/logs/
+results/quick/
+
+# --- Course material -------------------------------------------------------
+# Lecture notes and the brief belong to the course; don't redistribute them
+# through a (possibly public) repository. Delete this line if your repo is
+# private and you want them versioned.
+Project details and related lectures/
+
+# --- OS / editors ----------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
