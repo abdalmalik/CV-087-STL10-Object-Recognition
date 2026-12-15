@@ -96,6 +96,31 @@ def normalize_histograms(H: np.ndarray, method: str = "l1", hellinger: bool = Fa
     return H
 
 
+def words_for_descriptors(descriptors: np.ndarray, centers: np.ndarray, use_rootsift: bool) -> np.ndarray:
+    """(n_images, n_keypoints, 128) descriptors -> (n_images, n_keypoints) visual-word indices.
+
+    Every patch is replaced by its nearest visual word (hard assignment, L12).
+    """
+    n_images, n_keypoints = descriptors.shape[:2]
+    X = prepare_descriptors(descriptors, use_rootsift)
+    return assign_words(X, centers).reshape(n_images, n_keypoints)
+
+
+def bovw_vectors(words: np.ndarray, k: int, enc_cfg: EncodingConfig, *, positions: np.ndarray,
+                 image_size: int) -> np.ndarray:
+    """(n_images, n_keypoints) word indices -> the BoVW vectors the SVM sees (float32).
+
+    Training, evaluation and the live demo all call this, so an image is encoded
+    the same way everywhere. Each row is normalised on its own, so encoding
+    images in batches gives exactly the same vectors as encoding them together.
+    """
+    levels = enc_cfg.pyramid_levels
+    cells = pyramid_cells(positions, image_size, levels) if levels > 1 else None
+    weights = pyramid_weights(levels) if levels > 1 else None
+    counts = word_histograms(words, k, cells, weights)
+    return normalize_histograms(counts, enc_cfg.normalization, enc_cfg.hellinger)
+
+
 def encode_images(
     store: DescriptorStore,
     rows: np.ndarray,
@@ -110,17 +135,13 @@ def encode_images(
     """BoVW vectors (float32) for the images ``rows`` of a descriptor store."""
     rows = np.asarray(rows, dtype=np.int64)
     k = vocabulary.k
-    levels = enc_cfg.pyramid_levels
-    cells = pyramid_cells(positions, image_size, levels) if levels > 1 else None
-    weights = pyramid_weights(levels) if levels > 1 else None
-    H = np.empty((len(rows), histogram_dim(k, levels)), dtype=np.float32)
+    H = np.empty((len(rows), histogram_dim(k, enc_cfg.pyramid_levels)), dtype=np.float32)
     batch = enc_cfg.batch_images
     with tqdm(total=len(rows), unit="img", desc=f"{desc} (k={k})", mininterval=0.5) as bar:
         for start in range(0, len(rows), batch):
             batch_rows = rows[start:start + batch]
-            descriptors = store.get(batch_rows)  # (b, n_kp, 128)
-            X = prepare_descriptors(descriptors, use_rootsift)
-            words = assign_words(X, vocabulary.centers).reshape(len(batch_rows), store.n_keypoints)
-            H[start:start + len(batch_rows)] = word_histograms(words, k, cells, weights)
+            words = words_for_descriptors(store.get(batch_rows), vocabulary.centers, use_rootsift)
+            H[start:start + len(batch_rows)] = bovw_vectors(words, k, enc_cfg, positions=positions,
+                                                             image_size=image_size)
             bar.update(len(batch_rows))
-    return normalize_histograms(H, enc_cfg.normalization, enc_cfg.hellinger)
+    return H

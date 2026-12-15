@@ -22,9 +22,10 @@ k is swept from 50 to 2,000 words. A 32x32 raw-pixel baseline with a linear SVM 
 
 ## Status and results
 
-Steps 1 and 2 are complete. Step 3 is implemented and covered by 47 unit tests. Step 4's sweep over vocabulary
+Steps 1 and 2 are complete. Step 3 is implemented and covered by 59 unit tests. Step 4's sweep over vocabulary
 source and size has been run under both protocols: all 5,000 training images, and the official 10 folds. McNemar's
-test checks whether the two vocabularies really differ (results below). Measured on 2026-12-12 on this project's laptop (Intel
+test checks whether the two vocabularies really differ (results below). Step 7 has started: `scripts/demo.py` is the
+live classroom demo (step 12 of the guide). Measured on 2026-12-12 on this project's laptop (Intel
 i7-13700HX, 24 threads, 24 GB RAM, Python 3.14.7):
 
 | Run | Train / test images | Test accuracy (± binomial SE) | Macro-F1 | Wall time |
@@ -184,6 +185,7 @@ What the numbers show:
 │   ├── significance.py        McNemar's test (+ Holm correction): labelled vs unlabelled, image by image
 │   ├── plotting.py            sample grids, confusion matrix, accuracy-vs-k figures
 │   ├── pipeline.py            end-to-end runs shared by all scripts and the smoke test
+│   ├── demo.py                live demo: load a saved model, classify test images, demo figures
 │   └── utils.py               logging, seeding, timing, hashing, JSON helpers
 ├── scripts/
 │   ├── download_data.py       Step 1: download + verify STL-10
@@ -191,17 +193,20 @@ What the numbers show:
 │   ├── run_baseline.py        Step 2: tiny-image / colour-histogram baseline
 │   ├── train.py               one full run: features -> vocab -> BoVW -> SVM -> eval
 │   ├── run_experiments.py     Step 4: k sweep x {labelled, unlabelled}
-│   └── compare_vocabularies.py  Steps 4-5: is the labelled-vs-unlabelled gap significant? (McNemar)
+│   ├── compare_vocabularies.py  Steps 4-5: is the labelled-vs-unlabelled gap significant? (McNemar)
+│   └── demo.py                Step 7: live classroom demo (random test images + "under the hood" view)
 ├── tests/                     pytest on synthetic STL-10-format data (no download needed)
 ├── docs/problem_statement.md  3-line problem statement (draft)
 ├── data/                      default data folder (git-ignored; better: STL10_DATA_DIR)
 └── results/                   figures/, tables/, metrics/, predictions/ (+ models/, logs/, quick/ git-ignored)
 ```
 
-`pipeline.py`, `significance.py` and `compare_vocabularies.py` are additions to the suggested layout.
+`pipeline.py`, `significance.py`, `compare_vocabularies.py` and the two `demo.py` files are additions to the
+suggested layout.
 `pipeline.py` holds the end-to-end run, so that `train.py`, `run_experiments.py`, `run_baseline.py` and the
 smoke test all execute identical code. `tests/test_config.py` (configuration system), `tests/test_classifier.py`
-(C search, χ² kernels) and `tests/test_significance.py` (McNemar's test) are extra test files.
+(C search, χ² kernels), `tests/test_significance.py` (McNemar's test) and `tests/test_demo.py` (live demo) are
+extra test files.
 
 ## Step-by-step: run training locally (Windows PowerShell)
 
@@ -463,6 +468,52 @@ predictions file; the script names them, and they need to be re-run first.
 Run names look like `default_unlabeled_k500_full_linear` (experiment, source, k, protocol, kernel).
 Smoke-test outputs live under `results/quick/` with the same layout.
 
+### 12. Live classroom demo (Step 7)
+
+Nothing is trained in class. The demo loads a model saved by steps 9–10 from `results/models/` and classifies
+random **test** images, which were never used to build the vocabulary or to train the SVM. It needs the saved model
+and the two test files (`test_X.bin`, `test_y.bin`), not the 2.8 GB unlabelled file.
+
+```powershell
+$env:STL10_DATA_DIR = "$HOME\stl10_data"
+```
+
+```powershell
+python scripts/demo.py
+```
+
+A window opens with 8 random test images. Each one shows the verdict (✓ Correct or ✗ Misclassified), the true and
+predicted class, and the image's BoVW histogram. **Click an image** to see how the model sees it:
+* the dense SIFT grid (L5);
+* one patch and its 128-number descriptor;
+* the BoVW histogram that is the SVM's input (L12);
+* the ten SVM scores, of which the highest wins (L11).
+
+**Press N** (or the button) for new random images, and **Q** to close a window.
+
+| Option | Effect |
+|---|---|
+| `--n 5` | 5 images instead of 8 (1 to 10) |
+| `--seed 7` | the same images every time. Each draw prints its seed, so any draw can be repeated. |
+| `--indices 4 130 7999` | chosen test images (0-based test-set indices) |
+| `--explain 130` | only the "under the hood" view of test image 130 |
+| `--vocab-source labeled` | the model with the labelled vocabulary. With the same `--seed` it sees the same images. |
+| `--k 500`, `--protocol folds --split fold3` | another saved model (default: unlabelled vocabulary, k = 2000, full protocol) |
+| `--no-window`, `--save` | save PNGs to `results/demo/` instead of, or as well as, opening a window |
+
+* **Measured:**
+  * 2.7 s from the command to the figure, mostly Python imports.
+  * About 0.25 s for each new draw: classifying 8 images takes about 10 ms, and drawing takes the rest.
+* **Proof that it is the real model:**
+  * For every draw, the console prints the true class, the predicted class and the three highest SVM scores.
+  * It compares every live prediction with the one the evaluation run saved, for example "Same prediction as the
+    saved evaluation for 8 of 8 images".
+  * Classifying all 8,000 test images this way gave 44.62% (unlabelled vocabulary) and 44.70% (labelled). Both
+    match the saved predictions for all 8,000 images.
+* **Explaining a mistake:** for a wrong prediction the table says where the true class ranked, for example "true
+  class ranked 2nd". The "under the hood" view shows all ten scores.
+* **No saved model yet?** The script prints the `train.py` command that makes one, and lists the models it can use.
+
 ### Making a run lighter (slow laptop or little RAM)
 
 | Knob | Effect | Example |
@@ -491,6 +542,7 @@ commas or brackets). The effective configuration is saved in each run's `results
 | Path too long errors | Windows long paths are usually enabled; otherwise run once as administrator: `New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force`, or move the project to a shorter path such as `C:\cv087`. |
 | Worker crash (`BrokenProcessPool`, `TerminatedWorkerError`) | Usually out of memory in a worker: lower `--n-jobs`. |
 | Results look wrong (near 10% = chance) | Run `python -m pytest -q`; check `results/figures/samples_grid.png` (images upright?). The tests cover the image transpose, the 1..10 -> 0..9 label shift and histogram normalisation. |
+| The demo says *Cannot open a window* | This Python was installed without Tcl/Tk, an option of the python.org installer. The demo then saves PNGs to `results/demo/` instead. To get the window, run the installer again (Modify) and tick "tcl/tk and IDLE". |
 | First run is slow, later runs fast | Expected: dense SIFT descriptors and vocabularies are cached under `<data_dir>\cache`. Delete that folder to free disk space (it is rebuilt when needed). |
 
 ## Design notes (why each step is done this way)
@@ -539,5 +591,5 @@ git commit -m "Step 4: vocabulary-size sweep results"
 On a new machine without the repository, `git init`, `git add -A` and `git commit` create the first commit;
 git asks once for `git config user.name` / `user.email`.
 
-`.gitignore` excludes the data, caches, `.venv`, trained models, logs, smoke-test outputs and the
+`.gitignore` excludes the data, caches, `.venv`, trained models, logs, smoke-test outputs, demo PNGs and the
 course PDFs (lecture material should not be redistributed through a public repository).

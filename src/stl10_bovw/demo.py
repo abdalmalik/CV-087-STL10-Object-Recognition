@@ -1,0 +1,390 @@
+"""Live classroom demo (Step 7): classify test images with a saved model, no training.
+
+The presentation scenario: train at home, save the model, then in class load it
+from disk and classify a few random *test* images live. Test images were never
+used to build the vocabulary or to train the SVM, so every prediction is about
+an image the model has never seen.
+
+What happens to one image (the "under the hood" figure draws exactly this):
+
+    96 x 96 test image
+      -> dense SIFT (L5): 121 patches of 16 x 16 px, each described by 128 numbers
+      -> nearest visual word for every patch (L12)
+      -> BoVW histogram: how often each of the k words occurs, L1-normalised (L12)
+      -> linear SVM (L11): one score per class; the highest score wins
+
+The demo calls the same functions as training and evaluation
+(``compute_dense_sift``, ``words_for_descriptors``, ``bovw_vectors``), so a live
+prediction equals the saved evaluation's prediction for that image.
+``scripts/demo.py`` checks this against ``results/predictions/``.
+
+This module only computes and draws. The window, the button and the console
+output live in ``scripts/demo.py``.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import cv2
+import joblib
+import numpy as np
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
+
+from .config import EncodingConfig, config_from_dict
+from .encoding import bovw_vectors, words_for_descriptors
+from .features import DenseSiftParams, compute_dense_sift, grid_positions, make_keypoints
+from .plotting import AXIS, INK, INK_2, SOURCE_COLORS, SOURCE_LABELS
+
+DEMO_FIGSIZE = (13.33, 7.5)  # inches: a 16:9 slide
+MAX_IMAGES = 10  # the scenario asks for 5 to 10; more cards would leave no room for the labels
+STATUS_GOOD = "#0aac23"  # status colours are always paired with a mark and a word, never alone
+STATUS_BAD = "#dc3c3d"
+TEXT_GOOD = "#006c10"  # a darker green that stays readable as text
+WORD_COLORS = ("#257de0", "#f47230", "#00b894")  # categorical slots 1-3: distinct for colour-blind viewers too
+REST_GRAY = "#a6a6a6"  # all other words, so the highlighted ones stand out
+CHECK, CROSS = "✓", "✗"
+
+
+# --------------------------------------------------------------------------- #
+# Loading a trained model
+# --------------------------------------------------------------------------- #
+@dataclass
+class TrainedModel:
+    """A saved BoVW model: the visual vocabulary plus the SVM trained on its histograms."""
+
+    path: Path
+    split: str  # "full", or "fold0".."fold9" for the official folds protocol
+    source: str  # where the vocabulary came from: "unlabeled" or "labeled"
+    centers: np.ndarray  # (k, 128): one row per visual word (a k-means centre)
+    classifier: Any  # fitted sklearn pipeline: StandardScaler + LinearSVC
+    params: DenseSiftParams  # the dense-SIFT grid used in training
+    encoding: EncodingConfig  # the histogram normalisation used in training
+    rootsift: bool
+    class_names: list[str]
+    kernel: str = "linear"  # SVM kernel used in training
+
+    @property
+    def k(self) -> int:
+        return int(self.centers.shape[0])
+
+    @property
+    def name(self) -> str:
+        return self.path.stem
+
+    @property
+    def svm_label(self) -> str:
+        """'linear SVM', or the kernel of the optional chi-square models."""
+        return "linear SVM" if self.kernel == "linear" else f"SVM ({self.kernel} kernel)"
+
+    def describe(self) -> str:
+        """For example 'Unlabelled vocabulary, k = 2,000 words'."""
+        return f"{SOURCE_LABELS.get(self.source, self.source)}, k = {self.k:,} words"
+
+
+def load_trained_model(path: Path, split: str | None = None) -> TrainedModel:
+    """Load a model saved by ``pipeline.run_bovw`` (``results/models/<run>.joblib``).
+
+    Folds-protocol files hold one model per fold. ``split`` picks one (default:
+    the first). joblib files are pickles, which can run code when loaded, so
+    only load model files you made yourself.
+    """
+    path = Path(path)
+    payload = joblib.load(path)
+    entries = payload.get("models") or []
+    if "feature_params" not in payload or not entries or "vocabulary" not in entries[0]:
+        raise ValueError(f"{path.name} is not a BoVW model (the raw-pixel baseline has no visual vocabulary)")
+    if split is None:
+        entry = entries[0]
+    else:
+        matches = [m for m in entries if m["split"] == split]
+        if not matches:
+            raise ValueError(f"{path.name} has no split {split!r}; it has {[m['split'] for m in entries]}")
+        entry = matches[0]
+    cfg = config_from_dict(payload["config"])
+    return TrainedModel(
+        path=path,
+        split=entry["split"],
+        source=entry.get("vocabulary_meta", {}).get("source", cfg.vocabulary.source),
+        centers=np.asarray(entry["vocabulary"], dtype=np.float32),
+        classifier=entry["classifier"],
+        params=payload["feature_params"],
+        encoding=cfg.encoding,
+        rootsift=cfg.features.rootsift,
+        class_names=list(payload["class_names"]),
+        kernel=cfg.classifier.kernel,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Classifying images live
+# --------------------------------------------------------------------------- #
+@dataclass
+class LiveResult:
+    """Everything computed for a batch of images (row i belongs to image i)."""
+
+    descriptors: np.ndarray  # (n, 121, 128) dense SIFT: one descriptor per patch
+    words: np.ndarray  # (n, 121) nearest visual word of every patch
+    histograms: np.ndarray  # (n, k) BoVW vectors given to the SVM
+    scores: np.ndarray  # (n, n_classes) SVM decision value of every class
+    predicted: np.ndarray  # (n,) predicted class = the class with the highest score
+
+
+def classify_images(model: TrainedModel, images: np.ndarray) -> LiveResult:
+    """Run the trained pipeline on raw RGB images, shape (n, 96, 96, 3). Nothing is trained."""
+    images = np.asarray(images)
+    if images.ndim == 3:
+        images = images[None]
+    size = model.params.image_size
+    if images.shape[1:3] != (size, size):
+        raise ValueError(f"the model expects {size} x {size} images, got {images.shape[1]} x {images.shape[2]}")
+    positions = grid_positions(model.params)
+    sift = cv2.SIFT_create(sigma=model.params.sigma)
+    keypoints = make_keypoints(positions)
+    # Step 1 (L5): the same dense SIFT as in training, computed live from the pixels.
+    descriptors = np.stack([compute_dense_sift(img, model.params, sift, keypoints) for img in images])
+    # Steps 2-3 (L12): nearest visual word for every patch, then the normalised word histogram.
+    words = words_for_descriptors(descriptors, model.centers, model.rootsift)
+    histograms = bovw_vectors(words, model.k, model.encoding, positions=positions, image_size=size)
+    # Step 4 (L11): one-vs-rest SVM, one score per class; predict() picks the highest.
+    scores = np.atleast_2d(model.classifier.decision_function(histograms))
+    predicted = np.asarray(model.classifier.predict(histograms), dtype=np.int64)
+    return LiveResult(descriptors, words, histograms, scores, predicted)
+
+
+def rank_of(scores: np.ndarray, label: int) -> int:
+    """Rank of ``label`` among one image's class scores (1 = the highest score)."""
+    return int(1 + np.sum(scores > scores[label]))
+
+
+# --------------------------------------------------------------------------- #
+# Figure 1: the live demo, one card per image
+# --------------------------------------------------------------------------- #
+def grid_shape(n: int, max_cols: int = 5) -> tuple[int, int]:
+    """Rows x columns for n cards: at most 5 per row, rows as even as possible (8 -> 2 x 4)."""
+    rows = math.ceil(n / max_cols)
+    return rows, math.ceil(n / rows)
+
+
+def _status(ok: bool) -> tuple[str, str]:
+    """Text and colour of a verdict: a mark and a word, so it never relies on colour alone."""
+    return (f"{CHECK} Correct", TEXT_GOOD) if ok else (f"{CROSS} Misclassified", STATUS_BAD)
+
+
+def _hspace_for_gap(gap_pt: float, total_pt: float, n: int) -> float:
+    """GridSpec hspace that leaves ``gap_pt`` points between ``n`` stacked axes.
+
+    matplotlib measures hspace as a fraction of the mean axes height, so a fixed
+    gap for text needs a different hspace for every figure size.
+    """
+    if n < 2:
+        return 0.0
+    return n * gap_pt / max(total_pt - (n - 1) * gap_pt, 1.0)
+
+
+def _plain_axes(ax: Axes, keep_left: bool = False) -> None:
+    for side in ("top", "right") if keep_left else ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(AXIS)
+
+
+def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, indices: np.ndarray,
+                   true_labels: np.ndarray, result: LiveResult, *, subtitle: str,
+                   leave_room_for_controls: bool = False) -> list[Axes]:
+    """One card per image: the verdict, the image, 'True / Predicted', and its BoVW histogram.
+
+    Returns the image axes in card order, so the demo window knows which image
+    was clicked.
+    """
+    n = len(images)
+    names = model.class_names
+    n_correct = int(np.sum(result.predicted == true_labels))
+    fig.text(0.03, 0.965, f"Live demo: {n} random test image{'s' if n != 1 else ''} the model has never seen",
+             fontsize=17, fontweight="bold", color=INK, va="top")
+    fig.text(0.03, 0.912, subtitle, fontsize=11, color=INK_2, va="top")
+    fig.text(0.97, 0.965, f"{n_correct} of {n} correct", fontsize=17, fontweight="bold", color=INK,
+             ha="right", va="top")
+    fig.text(0.97, 0.912, "on these images", fontsize=11, color=INK_2, ha="right", va="top")
+
+    rows, cols = grid_shape(n)
+    left, right, wspace = 0.03, 0.97, 0.18
+    top, bottom = 0.84, (0.11 if leave_room_for_controls else 0.04)
+    fig_w_pt, fig_h_pt = 72 * fig.get_figwidth(), 72 * fig.get_figheight()
+    row_gap_pt = 30.0  # room for the verdict above each image
+    text_gap_pt = 54.0  # room for the two label lines and the histogram title below each image
+    # Few images (one row): the cards would be taller than their content, so centre them instead.
+    card_w_pt = (right - left) * fig_w_pt / (cols + (cols - 1) * wspace)
+    needed_pt = rows * (1.25 * card_w_pt + text_gap_pt) + (rows - 1) * row_gap_pt  # image + histogram (4:1)
+    slack = (top - bottom) - needed_pt / fig_h_pt
+    if slack > 0:
+        top, bottom = top - slack / 2, bottom + slack / 2
+    grid_pt = (top - bottom) * fig_h_pt
+    outer = fig.add_gridspec(rows, cols, left=left, right=right, top=top, bottom=bottom, wspace=wspace,
+                             hspace=_hspace_for_gap(row_gap_pt, grid_pt, rows))
+    card_pt = (grid_pt - (rows - 1) * row_gap_pt) / rows
+    bar_color = SOURCE_COLORS.get(model.source, INK_2)
+    image_axes = []
+    for i in range(n):
+        card = outer[i // cols, i % cols].subgridspec(2, 1, height_ratios=[4, 1],
+                                                      hspace=_hspace_for_gap(text_gap_pt, card_pt, 2))
+        true, pred = int(true_labels[i]), int(result.predicted[i])
+        ok = pred == true
+
+        ax_img = fig.add_subplot(card[0])
+        ax_img.imshow(images[i], interpolation="nearest")  # nearest: shows how small 96 x 96 really is
+        ax_img.set_anchor("S")  # keep the image right above its labels
+        ax_img.set_xticks([])
+        ax_img.set_yticks([])
+        status, status_color = _status(ok)
+        for spine in ax_img.spines.values():
+            spine.set_edgecolor(STATUS_GOOD if ok else STATUS_BAD)
+            spine.set_linewidth(4)
+        ax_img.set_title(status, fontsize=11, fontweight="bold", color=status_color, pad=5)
+        label_style = dict(xy=(0.5, 0), xycoords="axes fraction", textcoords="offset points", ha="center",
+                           va="top", fontsize=12, color=INK)
+        ax_img.annotate(f"True: {names[true]}", xytext=(0, -6), **label_style)
+        ax_img.annotate(f"Predicted: {names[pred]}", xytext=(0, -22), fontweight="bold", **label_style)
+        image_axes.append(ax_img)
+
+        ax_h = fig.add_subplot(card[1])
+        h = result.histograms[i]
+        used = np.flatnonzero(h)
+        ax_h.vlines(used, 0, h[used], color=bar_color, linewidth=1.1)
+        ax_h.set_xlim(-0.5, len(h) - 0.5)
+        ax_h.set_ylim(0, float(h.max()) * 1.08 if h.max() > 0 else 1.0)
+        ax_h.set_xticks([])
+        ax_h.set_yticks([])
+        _plain_axes(ax_h)
+        n_words = len(np.unique(result.words[i]))
+        ax_h.set_title(f"BoVW histogram ({n_words} words)", fontsize=8.5, color=INK_2, loc="left", pad=2)
+        ax_h.set_title(f"#{int(indices[i])}", fontsize=8.5, color=INK_2, loc="right", pad=2)
+    return image_axes
+
+
+# --------------------------------------------------------------------------- #
+# Figure 2: under the hood (how the model sees one image)
+# --------------------------------------------------------------------------- #
+def draw_under_the_hood(fig: Figure, model: TrainedModel, image: np.ndarray, result: LiveResult, row: int, *,
+                        index: int, true_label: int | None) -> None:
+    """Dense-SIFT grid -> one descriptor -> BoVW histogram -> SVM scores, for one image."""
+    names = model.class_names
+    positions = grid_positions(model.params)  # (n_patches, 3): x, y, patch size
+    words = result.words[row]
+    counts = np.bincount(words, minlength=model.k)
+    top = [int(w) for w in np.argsort(-counts, kind="stable")[:3] if counts[w] > 0]  # most frequent words here
+    example = int(np.flatnonzero(words == top[0])[0])  # first patch of the most frequent word
+    pred = int(result.predicted[row])
+
+    verdict = f"Predicted: {names[pred]}"
+    if true_label is not None:
+        status, _ = _status(pred == true_label)
+        verdict = f"True: {names[true_label]}  ·  Predicted: {names[pred]} ({status})"
+    fig.text(0.03, 0.965, f"How the model sees test image #{index}", fontsize=17, fontweight="bold", color=INK,
+             va="top")
+    fig.text(0.03, 0.912, f"{verdict}  ·  {model.describe()}, {model.svm_label}", fontsize=11, color=INK_2,
+             va="top")
+
+    # 1. The image and its dense grid; the patches of the 3 most frequent words are coloured.
+    ax = fig.add_subplot(fig.add_gridspec(1, 1, left=0.03, right=0.39, top=0.83, bottom=0.17)[0])
+    ax.imshow(image, interpolation="nearest")
+    ax.scatter(positions[:, 0], positions[:, 1], s=10, c="white", edgecolors=INK, linewidths=0.5, zorder=2)
+    handles = []
+    for j, w in enumerate(top):
+        sel = words == w
+        ax.scatter(positions[sel, 0], positions[sel, 1], s=75, c=WORD_COLORS[j], edgecolors="white",
+                   linewidths=1.2, zorder=3)
+        handles.append(Line2D([], [], linestyle="none", marker="o", markersize=9, markerfacecolor=WORD_COLORS[j],
+                              markeredgecolor="white", label=f"word {w}: {counts[w]} of {len(words)} patches"))
+    x, y, p = positions[example]
+    ax.add_patch(Rectangle((x - p / 2 - 0.5, y - p / 2 - 0.5), p, p, fill=False, edgecolor=WORD_COLORS[0],
+                           linewidth=2.5, zorder=4))
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.set_title(f"1  Dense SIFT grid (L5): {len(words)} patches, {int(p)} × {int(p)} px", loc="left",
+                 fontsize=11.5, color=INK, pad=8)
+    ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.0, -0.01), frameon=False, fontsize=10,
+              title="Most frequent visual words here (square = the patch on the right)", title_fontsize=9.5,
+              labelcolor=INK, alignment="left")
+
+    right = fig.add_gridspec(3, 2, left=0.47, right=0.98, top=0.83, bottom=0.11, width_ratios=[1, 3.4],
+                             hspace=0.95, wspace=0.12)
+
+    # 2. One patch and its SIFT descriptor: 4 x 4 cells x 8 gradient directions = 128 numbers.
+    ax_p = fig.add_subplot(right[0, 0])
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)  # SIFT works on the grayscale image
+    x0, y0, size = int(round(x - p / 2)), int(round(y - p / 2)), int(p)
+    ax_p.imshow(gray[y0:y0 + size, x0:x0 + size], cmap="gray", vmin=0, vmax=255, interpolation="nearest")
+    for t in (size / 4, size / 2, 3 * size / 4):  # the 4 x 4 cells of the descriptor
+        ax_p.axhline(t - 0.5, color="white", linewidth=0.8, alpha=0.85)
+        ax_p.axvline(t - 0.5, color="white", linewidth=0.8, alpha=0.85)
+    ax_p.set_xticks([])
+    ax_p.set_yticks([])
+    for spine in ax_p.spines.values():
+        spine.set_edgecolor(WORD_COLORS[0])
+        spine.set_linewidth(2.5)
+    ax_p.set_title("2  One patch", loc="left", fontsize=11.5, color=INK, pad=8)
+
+    ax_d = fig.add_subplot(right[0, 1])
+    d = result.descriptors[row, example]
+    n_dims = len(d)
+    for c in range(1, n_dims // 8, 2):  # shade every other cell (8 orientation bins per cell)
+        ax_d.axvspan(8 * c - 0.5, 8 * c + 7.5, color="#f3f3f3", zorder=0)
+    ax_d.bar(np.arange(n_dims), d, width=0.8, color=WORD_COLORS[0], zorder=2)
+    ax_d.set_xlim(-0.5, n_dims - 0.5)
+    ax_d.set_xticks([])
+    ax_d.set_yticks([])
+    _plain_axes(ax_d)
+    ax_d.set_xlabel(f"{n_dims} numbers = 4 × 4 cells × 8 gradient directions (one band per cell)",
+                    fontsize=9, color=INK_2)
+    ax_d.set_title(f"→ its SIFT descriptor; nearest visual word: word {top[0]}", loc="left", fontsize=11.5,
+                   color=INK, pad=8)
+
+    # 3. The BoVW histogram: the vector given to the SVM.
+    ax_h = fig.add_subplot(right[1, :])
+    h = result.histograms[row]
+    used = np.flatnonzero(h)
+    ax_h.vlines(used, 0, h[used], color=REST_GRAY, linewidth=1.2)
+    for j, w in enumerate(top):
+        ax_h.vlines([w], 0, [h[w]], color=WORD_COLORS[j], linewidth=3.5, zorder=3)
+    # A key in the empty band above the bars: labels on the bars would collide when two words are close.
+    ax_h.legend(handles=[Line2D([], [], color=WORD_COLORS[j], linewidth=3.5, label=f"word {w}")
+                         for j, w in enumerate(top)], loc="upper left", ncol=len(top), frameon=False, fontsize=9,
+                labelcolor=INK, handlelength=1.2, borderaxespad=0.1)
+    ax_h.set_xlim(-0.5, len(h) - 0.5)
+    ax_h.set_ylim(0, float(h.max()) * 1.6 if h.max() > 0 else 1.0)  # the top band stays free for the key
+    _plain_axes(ax_h, keep_left=True)
+    ax_h.tick_params(labelsize=8.5, colors=INK_2, length=3)
+    plain_l1 = (model.encoding.normalization == "l1" and not model.encoding.hellinger
+                and model.encoding.pyramid_levels == 1)
+    ax_h.set_ylabel("share of patches" if plain_l1 else "value", fontsize=9, color=INK_2)
+    ax_h.set_xlabel(f"visual word (0 to {model.k - 1:,})", fontsize=9, color=INK_2)
+    ax_h.set_title("3  Nearest visual word for every patch (L12) → histogram = the SVM's input", loc="left",
+                   fontsize=11.5, color=INK, pad=8)
+    ax_h.text(1.0, 1.0, f"{len(np.unique(words))} of {model.k:,} words used", transform=ax_h.transAxes,
+              ha="right", va="top", fontsize=9, color=INK_2)
+
+    # 4. The SVM: one score per class (one-vs-rest); the highest score wins.
+    ax_s = fig.add_subplot(right[2, :])
+    s = result.scores[row]
+    ax_s.bar(np.arange(len(s)), s, width=0.7, color=[INK if c == pred else "#c2c2c2" for c in range(len(s))],
+             zorder=2)
+    ax_s.axhline(0, color=AXIS, linewidth=0.8, zorder=1)
+    ax_s.annotate("predicted", (pred, max(float(s[pred]), 0.0)), xytext=(0, 3), textcoords="offset points",
+                  ha="center", va="bottom", fontsize=9, color=INK)
+    lo, hi = float(min(s.min(), 0.0)), float(max(s.max(), 0.0))
+    ax_s.set_ylim(lo - 0.05 * (hi - lo), hi + 0.3 * (hi - lo) + 1e-9)
+    labels = [f"{name}\n(true)" if c == true_label else name for c, name in enumerate(names)]
+    ax_s.set_xticks(np.arange(len(s)), labels, fontsize=9, color=INK)
+    _plain_axes(ax_s, keep_left=True)
+    ax_s.tick_params(axis="y", labelsize=8.5, colors=INK_2, length=3)
+    ax_s.tick_params(axis="x", length=0)
+    ax_s.set_ylabel("SVM score", fontsize=9, color=INK_2)
+    ax_s.set_title(f"4  {model.svm_label[0].upper()}{model.svm_label[1:]} (L11): one score per class, "
+                   f"the highest wins → {names[pred]}", loc="left", fontsize=11.5, color=INK, pad=8)

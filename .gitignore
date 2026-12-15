@@ -24,6 +24,7 @@ data/*
 results/models/
 results/logs/
 results/quick/
+results/demo/
 
 # --- Course material -------------------------------------------------------
 # Lecture notes and the brief belong to the course; don't redistribute them
