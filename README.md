@@ -22,10 +22,11 @@ k is swept from 50 to 2,000 words. A 32x32 raw-pixel baseline with a linear SVM 
 
 ## Status and results
 
-Steps 1 and 2 are complete. Step 3 is implemented and covered by 59 unit tests. Step 4's sweep over vocabulary
+Steps 1 and 2 are complete. Step 3 is implemented and covered by 68 unit tests. Step 4's sweep over vocabulary
 source and size has been run under both protocols: all 5,000 training images, and the official 10 folds. McNemar's
-test checks whether the two vocabularies really differ (results below). Step 7 has started: `scripts/demo.py` is the
-live classroom demo (step 12 of the guide). Measured on 2026-12-12 on this project's laptop (Intel
+test checks whether the two vocabularies really differ (results below). Step 7 is in progress: `scripts/demo.py` is the
+live classroom demo (step 12 of the guide), and a fresh clone reproduced every committed result exactly (see
+*Reproducibility check* below). Measured on 2026-12-12 on this project's laptop (Intel
 i7-13700HX, 24 threads, 24 GB RAM, Python 3.14.7):
 
 | Run | Train / test images | Test accuracy (± binomial SE) | Macro-F1 | Wall time |
@@ -164,6 +165,28 @@ What the numbers show:
   vocabulary is small (under 1 point on average) and not statistically significant. Building it from unlabelled
   images works as well.
 
+### Reproducibility check (Step 7)
+
+On 2026-12-15 the repository (commit b863a19) was cloned into a new folder outside OneDrive and run from
+scratch with this README.
+* **Environment:** a new venv was installed from `requirements.txt` and got the same versions. Only `urllib3`
+  (a dependency of `requests`) was 2.8.1 instead of 2.8.0.
+* **Cache:** the feature cache was empty (`STL10_CACHE_DIR` pointed to a new folder), so every SIFT descriptor and
+  vocabulary was computed again. The dataset was only verified, not downloaded again.
+* **Every step passed:**
+  * the 59 tests;
+  * data check and exploration;
+  * both baselines and the quick smoke test;
+  * the full and folds sweeps;
+  * McNemar's test and the demo.
+* **Time:** the guide's steps 5–12 took 26 min (full sweep 6.4 min, folds sweep 15.8 min). Creating the venv and
+  installing took 3 min.
+* **Result:** all 26 runs reproduced the committed results exactly: accuracy, confusion matrix, chosen C, CV scores
+  and vocabulary.
+  * Every file in `results/predictions/` came out byte-identical, so every test image got the same prediction.
+  * The regenerated figures were byte-identical too.
+  * The demo printed the same tables.
+
 ## Project structure
 
 ```
@@ -198,7 +221,7 @@ What the numbers show:
 ├── tests/                     pytest on synthetic STL-10-format data (no download needed)
 ├── docs/problem_statement.md  3-line problem statement (draft)
 ├── data/                      default data folder (git-ignored; better: STL10_DATA_DIR)
-└── results/                   figures/, tables/, metrics/, predictions/ (+ models/, logs/, quick/ git-ignored)
+└── results/                   figures/, tables/, metrics/, predictions/ (+ models/, logs/, quick/, demo/ git-ignored)
 ```
 
 `pipeline.py`, `significance.py`, `compare_vocabularies.py` and the two `demo.py` files are additions to the
@@ -282,13 +305,13 @@ python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-Check the installation (all 47 tests use small synthetic images, so no download is needed):
+Check the installation (all 68 tests use small synthetic images, so no download is needed):
 
 ```powershell
 python -m pytest -q
 ```
 
-Expected: `47 passed` in under a minute.
+Expected: `68 passed` in under a minute (18 s on this project's laptop).
 
 ### 5. Download and verify the dataset (optionally outside OneDrive)
 
@@ -393,6 +416,8 @@ The second SVM option, a χ² kernel, works on the unstandardised histograms and
 instead of `c_grid`. `chi2` is the exact kernel (precomputed; its memory grows with the square of the number of
 training images: 5,000² × 8 bytes = 0.2 GB). `chi2_approx` is the fast explicit-feature-map version.
 On the quick subset (k = 100) both beat the linear SVM: chi2 37.0%, chi2_approx 38.1%, linear 34.2%.
+On the full data, `python scripts/train.py --kernel chi2_approx` (k = 500) reached 44.2% against 43.2% for the
+linear SVM. It was measured in the Step 7 check, and its files are not among the committed results.
 
 ### 10. Labelled vs unlabelled comparison and the vocabulary-size sweep (Step 4)
 
@@ -491,11 +516,33 @@ predicted class, and the image's BoVW histogram. **Click an image** to see how t
 
 **Press N** (or the button) for new random images, and **Q** to close a window.
 
+**Your own pictures.** Press **U** (or the button *Open your pictures…*) and choose up to 10 pictures on this
+computer: JPG, PNG, BMP, WebP, TIFF or GIF. Each one goes through exactly the same steps as a test image: dense
+SIFT, nearest visual words, BoVW histogram, and the same saved SVM. Click a card to see how the model sees it.
+* **Each picture is shrunk first.** The model only knows 96 × 96 images, the size of STL-10. So the demo cuts the
+  centre square out of the picture and shrinks it to 96 × 96, and a 16 × 16 patch then covers the same share of
+  the picture as in training. The card shows exactly this small image. Pictures where the object fills the middle
+  work best.
+* **✓ or ✗ needs the true class, and only you know it.** Put the class in the file name, for example `cat_1.jpg`
+  or `my dog.png`. Otherwise the card says "? True class not given" and shows only the prediction.
+* **The model knows only the 10 STL-10 classes.** A picture of anything else, such as a person or a chair, still
+  gets the class with the highest score.
+* **Checked with the real model:**
+  * test image #3709 saved as a PNG file scored ship +0.437 and airplane +0.248, exactly as in the random demo;
+  * a grayscale copy of test image #2855 scored exactly like the colour image, because SIFT only uses the
+    grayscale image.
+  The unit tests check that a lossless copy of a test image gets the test image's histogram and prediction.
+* **Files OpenCV cannot read:** iPhone photos (HEIC) and AVIF files must be saved as JPG first. The demo names
+  such files and says why, instead of failing.
+* In the figures, a file name with Arabic letters is shown as "image 1", "image 2", ..., because matplotlib cannot
+  join Arabic letters. The console prints the real names.
+
 | Option | Effect |
 |---|---|
 | `--n 5` | 5 images instead of 8 (1 to 10) |
 | `--seed 7` | the same images every time. Each draw prints its seed, so any draw can be repeated. |
 | `--indices 4 130 7999` | chosen test images (0-based test-set indices) |
+| `--images cat_1.jpg D:\photos` | your own pictures instead of test images: files, or folders of pictures. With `--no-window` it also saves every picture's "under the hood" view. |
 | `--explain 130` | only the "under the hood" view of test image 130 |
 | `--vocab-source labeled` | the model with the labelled vocabulary. With the same `--seed` it sees the same images. |
 | `--k 500`, `--protocol folds --split fold3` | another saved model (default: unlabelled vocabulary, k = 2000, full protocol) |
@@ -504,6 +551,7 @@ predicted class, and the image's BoVW histogram. **Click an image** to see how t
 * **Measured:**
   * 2.7 s from the command to the figure, mostly Python imports.
   * About 0.25 s for each new draw: classifying 8 images takes about 10 ms, and drawing takes the rest.
+  * About 0.05 s to read, shrink and classify one of your own pictures, even a 12-megapixel JPEG.
 * **Proof that it is the real model:**
   * For every draw, the console prints the true class, the predicted class and the three highest SVM scores.
   * It compares every live prediction with the one the evaluation run saved, for example "Same prediction as the

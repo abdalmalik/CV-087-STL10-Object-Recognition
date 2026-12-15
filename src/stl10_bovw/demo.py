@@ -18,6 +18,11 @@ The demo calls the same functions as training and evaluation
 prediction equals the saved evaluation's prediction for that image.
 ``scripts/demo.py`` checks this against ``results/predictions/``.
 
+Your own pictures (``load_user_image``) take the same path. Each one is first
+cut to its centre square and shrunk to 96 x 96 px, the size of the STL-10
+images the model learned from, and then goes through ``classify_images`` like a
+test image.
+
 This module only computes and draws. The window, the button and the console
 output live in ``scripts/demo.py``.
 """
@@ -25,6 +30,7 @@ output live in ``scripts/demo.py``.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -50,6 +56,8 @@ TEXT_GOOD = "#006c10"  # a darker green that stays readable as text
 WORD_COLORS = ("#257de0", "#f47230", "#00b894")  # categorical slots 1-3: distinct for colour-blind viewers too
 REST_GRAY = "#a6a6a6"  # all other words, so the highlighted ones stand out
 CHECK, CROSS = "✓", "✗"
+UNKNOWN = -1  # true class of a picture whose file name names no class (see class_from_filename)
+IMAGE_TYPES = (".jpg", ".jpeg", ".jfif", ".png", ".bmp", ".webp", ".tif", ".tiff", ".gif")  # OpenCV reads these
 
 
 # --------------------------------------------------------------------------- #
@@ -164,6 +172,99 @@ def rank_of(scores: np.ndarray, label: int) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# Your own pictures: prepared like STL-10 images, then classified like them
+# --------------------------------------------------------------------------- #
+class ImageFileError(ValueError):
+    """A picture that cannot be used: missing, unreadable, or in a format OpenCV cannot decode."""
+
+
+@dataclass
+class UserImage:
+    """One of your own pictures, prepared like the STL-10 images the model learned from."""
+
+    path: Path
+    original_size: tuple[int, int]  # (width, height) of the file, in pixels
+    image: np.ndarray  # (size, size, 3) uint8 RGB: exactly what the model sees
+
+
+def read_image_file(path: Path) -> np.ndarray:
+    """Decode a picture into an RGB uint8 array of shape (height, width, 3)."""
+    path = Path(path)
+    try:
+        data = np.fromfile(path, dtype=np.uint8)
+    except OSError as exc:
+        raise ImageFileError(f"{path.name}: cannot open the file ({exc.strerror or exc})") from exc
+    # np.fromfile + imdecode instead of cv2.imread: on Windows, imread cannot open a path that contains
+    # non-English characters (for example an Arabic folder name). IMREAD_COLOR also turns grayscale and
+    # 16-bit pictures into ordinary 8-bit colour, and turns phone photos upright (their EXIF orientation).
+    bgr = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    if bgr is None:
+        raise ImageFileError(f"{path.name}: OpenCV cannot read this file. Use JPG, PNG, BMP, WebP, TIFF or GIF "
+                             "(HEIC and AVIF are not supported: save the picture as JPG first).")
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)  # OpenCV gives B, G, R; STL-10 and the model use R, G, B
+    if path.suffix.lower() in (".png", ".webp", ".tif", ".tiff"):  # formats that can have transparent pixels
+        raw = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+        if raw is not None and raw.ndim == 3 and raw.shape[2] == 4 and raw.shape[:2] == rgb.shape[:2]:
+            # A transparent background becomes white, as image viewers show it. Ignoring transparency would
+            # keep whatever colour the hidden pixels store (often black) and so invent edges SIFT would see.
+            full = 255.0 if raw.dtype == np.uint8 else 65535.0 if raw.dtype == np.uint16 else 1.0
+            alpha = raw[:, :, 3:].astype(np.float32) / full
+            rgb = np.rint(rgb * alpha + 255.0 * (1.0 - alpha)).astype(np.uint8)
+    return rgb
+
+
+def prepare_image(rgb: np.ndarray, size: int = 96) -> np.ndarray:
+    """Cut the centre square out of a picture and shrink it to ``size`` x ``size`` pixels.
+
+    Why: the model was trained on 96 x 96 STL-10 images. Its dense-SIFT patches are 16 x 16 px (L5), a sixth
+    of the image's width, and its visual words were learned at that scale (L12). In a 4000 x 3000 photo a
+    16 px patch would cover a tiny fragment of the object, so its descriptor would look like nothing the
+    model learned. The centre square keeps the middle, where the object usually is. Squashing the whole
+    picture into a square instead would tilt its edges, and so change the gradient directions SIFT measures.
+    """
+    height, width = rgb.shape[:2]
+    side = min(height, width)
+    top, left = (height - side) // 2, (width - side) // 2
+    square = np.ascontiguousarray(rgb[top:top + side, left:left + side])
+    if side == size:
+        return square
+    # INTER_AREA averages all the pixels that shrink into one, so no false edges (aliasing) appear.
+    # A picture smaller than size x size (rare) is enlarged smoothly instead.
+    method = cv2.INTER_AREA if side > size else cv2.INTER_LINEAR
+    return cv2.resize(square, (size, size), interpolation=method)
+
+
+def load_user_image(path: Path, size: int = 96) -> UserImage:
+    """Read a picture from disk and prepare it like an STL-10 image (see ``prepare_image``)."""
+    rgb = read_image_file(path)
+    return UserImage(Path(path), (rgb.shape[1], rgb.shape[0]), prepare_image(rgb, size))
+
+
+def class_from_filename(path: Path, class_names: list[str]) -> int:
+    """The true class written in a file name, or UNKNOWN.
+
+    Only the person who chose a picture knows what it shows, so the file name can say it. If the name
+    contains exactly one class name as a word of its own (cat_1.jpg, my dog.png, Ship-3.webp), that is the
+    true class and the card shows ✓ or ✗, like a test image. Otherwise (IMG_2034.jpg, cats.jpg,
+    cat_and_dog.jpg) the class stays unknown and the card shows only the prediction.
+    """
+    words = set(re.split(r"[^a-z]+", Path(path).stem.lower()))
+    found = [c for c, name in enumerate(class_names) if name.lower() in words]
+    return found[0] if len(found) == 1 else UNKNOWN
+
+
+def display_name(path: Path, number: int) -> str:
+    """The name of picture ``number`` (1, 2, ...) in the figures: its file name without the extension.
+
+    matplotlib draws text letter by letter, left to right, without joining the letters, so an Arabic (or any
+    other non-English) name would come out garbled. Such pictures are called 'image 1', 'image 2', ... in the
+    figures; the console prints their real names next to the same numbers.
+    """
+    stem = Path(path).stem
+    return stem if stem.isascii() else f"image {number}"
+
+
+# --------------------------------------------------------------------------- #
 # Figure 1: the live demo, one card per image
 # --------------------------------------------------------------------------- #
 def grid_shape(n: int, max_cols: int = 5) -> tuple[int, int]:
@@ -195,30 +296,41 @@ def _plain_axes(ax: Axes, keep_left: bool = False) -> None:
         ax.spines[side].set_color(AXIS)
 
 
-def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, indices: np.ndarray,
-                   true_labels: np.ndarray, result: LiveResult, *, subtitle: str,
-                   leave_room_for_controls: bool = False) -> list[Axes]:
+def _fit(text: str, width_pt: float, char_pt: float = 4.7) -> str:
+    """Shorten ``text`` with '…' to fit ``width_pt`` points (8.5 pt text: about 4.7 pt per character)."""
+    room = max(int(width_pt / char_pt), 2)
+    return text if len(text) <= room else text[:room - 1] + "…"
+
+
+def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, true_labels: np.ndarray,
+                   result: LiveResult, *, title: str, subtitle: str, captions: list[str],
+                   captions_below: bool = False, leave_room_for_controls: bool = False) -> list[Axes]:
     """One card per image: the verdict, the image, 'True / Predicted', and its BoVW histogram.
 
-    Returns the image axes in card order, so the demo window knows which image
-    was clicked.
+    ``true_labels`` holds UNKNOWN for a picture whose class nobody gave (see ``class_from_filename``): its
+    card shows only the prediction. ``captions`` name the images: short ones ('#130') next to the histogram
+    title, file names on a line of their own under the labels (``captions_below``). Returns the image axes
+    in card order, so the demo window knows which image was clicked.
     """
     n = len(images)
     names = model.class_names
-    n_correct = int(np.sum(result.predicted == true_labels))
-    fig.text(0.03, 0.965, f"Live demo: {n} random test image{'s' if n != 1 else ''} the model has never seen",
-             fontsize=17, fontweight="bold", color=INK, va="top")
+    true_labels = np.asarray(true_labels)
+    known = true_labels != UNKNOWN
+    fig.text(0.03, 0.965, title, fontsize=17, fontweight="bold", color=INK, va="top")
     fig.text(0.03, 0.912, subtitle, fontsize=11, color=INK_2, va="top")
-    fig.text(0.97, 0.965, f"{n_correct} of {n} correct", fontsize=17, fontweight="bold", color=INK,
-             ha="right", va="top")
-    fig.text(0.97, 0.912, "on these images", fontsize=11, color=INK_2, ha="right", va="top")
+    if known.any():  # a score only over the images whose true class is known
+        n_correct = int(np.sum(result.predicted[known] == true_labels[known]))
+        fig.text(0.97, 0.965, f"{n_correct} of {int(known.sum())} correct", fontsize=17, fontweight="bold",
+                 color=INK, ha="right", va="top")
+        fig.text(0.97, 0.912, "on these images" if known.all() else "named after their class", fontsize=11,
+                 color=INK_2, ha="right", va="top")
 
     rows, cols = grid_shape(n)
     left, right, wspace = 0.03, 0.97, 0.18
     top, bottom = 0.84, (0.11 if leave_room_for_controls else 0.04)
     fig_w_pt, fig_h_pt = 72 * fig.get_figwidth(), 72 * fig.get_figheight()
     row_gap_pt = 30.0  # room for the verdict above each image
-    text_gap_pt = 54.0  # room for the two label lines and the histogram title below each image
+    text_gap_pt = 70.0 if captions_below else 54.0  # room for the label lines and the histogram title
     # Few images (one row): the cards would be taller than their content, so centre them instead.
     card_w_pt = (right - left) * fig_w_pt / (cols + (cols - 1) * wspace)
     needed_pt = rows * (1.25 * card_w_pt + text_gap_pt) + (rows - 1) * row_gap_pt  # image + histogram (4:1)
@@ -235,22 +347,28 @@ def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, indices
         card = outer[i // cols, i % cols].subgridspec(2, 1, height_ratios=[4, 1],
                                                       hspace=_hspace_for_gap(text_gap_pt, card_pt, 2))
         true, pred = int(true_labels[i]), int(result.predicted[i])
-        ok = pred == true
+        if true == UNKNOWN:  # a picture nobody named: a neutral card, the prediction only
+            status, status_color, edge_color = "? True class not given", INK_2, REST_GRAY
+        else:
+            status, status_color = _status(pred == true)
+            edge_color = STATUS_GOOD if pred == true else STATUS_BAD
 
         ax_img = fig.add_subplot(card[0])
         ax_img.imshow(images[i], interpolation="nearest")  # nearest: shows how small 96 x 96 really is
         ax_img.set_anchor("S")  # keep the image right above its labels
         ax_img.set_xticks([])
         ax_img.set_yticks([])
-        status, status_color = _status(ok)
         for spine in ax_img.spines.values():
-            spine.set_edgecolor(STATUS_GOOD if ok else STATUS_BAD)
+            spine.set_edgecolor(edge_color)
             spine.set_linewidth(4)
         ax_img.set_title(status, fontsize=11, fontweight="bold", color=status_color, pad=5)
         label_style = dict(xy=(0.5, 0), xycoords="axes fraction", textcoords="offset points", ha="center",
                            va="top", fontsize=12, color=INK)
-        ax_img.annotate(f"True: {names[true]}", xytext=(0, -6), **label_style)
+        ax_img.annotate(f"True: {'?' if true == UNKNOWN else names[true]}", xytext=(0, -6), **label_style)
         ax_img.annotate(f"Predicted: {names[pred]}", xytext=(0, -22), fontweight="bold", **label_style)
+        if captions_below:  # a file name gets the card's full width
+            ax_img.annotate(_fit(captions[i], card_w_pt, char_pt=5.2), xytext=(0, -40),
+                            **{**label_style, "fontsize": 9.5, "color": INK_2})
         image_axes.append(ax_img)
 
         ax_h = fig.add_subplot(card[1])
@@ -262,9 +380,11 @@ def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, indices
         ax_h.set_xticks([])
         ax_h.set_yticks([])
         _plain_axes(ax_h)
-        n_words = len(np.unique(result.words[i]))
-        ax_h.set_title(f"BoVW histogram ({n_words} words)", fontsize=8.5, color=INK_2, loc="left", pad=2)
-        ax_h.set_title(f"#{int(indices[i])}", fontsize=8.5, color=INK_2, loc="right", pad=2)
+        histogram_title = f"BoVW histogram ({len(np.unique(result.words[i]))} words)"
+        ax_h.set_title(histogram_title, fontsize=8.5, color=INK_2, loc="left", pad=2)
+        if not captions_below:  # a short name shares this line with the histogram title
+            ax_h.set_title(_fit(captions[i], card_w_pt - 4.7 * len(histogram_title) - 10), fontsize=8.5,
+                           color=INK_2, loc="right", pad=2)
     return image_axes
 
 
@@ -272,8 +392,12 @@ def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, indices
 # Figure 2: under the hood (how the model sees one image)
 # --------------------------------------------------------------------------- #
 def draw_under_the_hood(fig: Figure, model: TrainedModel, image: np.ndarray, result: LiveResult, row: int, *,
-                        index: int, true_label: int | None) -> None:
-    """Dense-SIFT grid -> one descriptor -> BoVW histogram -> SVM scores, for one image."""
+                        what: str, true_label: int | None, note: str = "") -> None:
+    """Dense-SIFT grid -> one descriptor -> BoVW histogram -> SVM scores, for one image.
+
+    ``what`` names the image in the title ('test image #130', "your picture 'cat_1'"); ``note`` is added to
+    the line below the title (for a picture: how it was prepared).
+    """
     names = model.class_names
     positions = grid_positions(model.params)  # (n_patches, 3): x, y, patch size
     words = result.words[row]
@@ -286,10 +410,9 @@ def draw_under_the_hood(fig: Figure, model: TrainedModel, image: np.ndarray, res
     if true_label is not None:
         status, _ = _status(pred == true_label)
         verdict = f"True: {names[true_label]}  ·  Predicted: {names[pred]} ({status})"
-    fig.text(0.03, 0.965, f"How the model sees test image #{index}", fontsize=17, fontweight="bold", color=INK,
-             va="top")
-    fig.text(0.03, 0.912, f"{verdict}  ·  {model.describe()}, {model.svm_label}", fontsize=11, color=INK_2,
-             va="top")
+    fig.text(0.03, 0.965, f"How the model sees {what}", fontsize=17, fontweight="bold", color=INK, va="top")
+    details = f"{verdict}  ·  {model.describe()}, {model.svm_label}" + (f"  ·  {note}" if note else "")
+    fig.text(0.03, 0.912, details, fontsize=11, color=INK_2, va="top")
 
     # 1. The image and its dense grid; the patches of the 3 most frequent words are coloured.
     ax = fig.add_subplot(fig.add_gridspec(1, 1, left=0.03, right=0.39, top=0.83, bottom=0.17)[0])

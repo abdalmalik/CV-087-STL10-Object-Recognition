@@ -1,4 +1,5 @@
-"""Live demo (Step 7): a saved model must classify raw test images exactly as the evaluation did."""
+"""Live demo (Step 7): a saved model must classify raw test images exactly as the evaluation did,
+and your own pictures exactly like test images."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import cv2
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -17,8 +19,9 @@ from matplotlib.backend_bases import MouseEvent
 from matplotlib.figure import Figure
 
 from stl10_bovw import data as D
-from stl10_bovw.demo import (DEMO_FIGSIZE, classify_images, draw_demo_grid, draw_under_the_hood, grid_shape,
-                             load_trained_model, rank_of)
+from stl10_bovw.demo import (DEMO_FIGSIZE, UNKNOWN, ImageFileError, class_from_filename, classify_images,
+                             display_name, draw_demo_grid, draw_under_the_hood, grid_shape, load_trained_model,
+                             load_user_image, rank_of, read_image_file)
 from stl10_bovw.encoding import encode_images
 from stl10_bovw.features import grid_positions
 from stl10_bovw.pipeline import feature_stores, output_paths, run_bovw, run_name
@@ -53,6 +56,27 @@ def _model_and_test_set(cfg):
     model = load_trained_model(output_paths(cfg, run_name(cfg))["model"])
     raw = D.raw_dir_for(cfg.data_dir)
     return model, D.STL10Images(raw, "test"), D.load_labels(raw, "test")
+
+
+def _save_picture(path: Path, image: np.ndarray) -> Path:
+    """Save an RGB(A) or gray array as an image editor would. tofile also works with Arabic folder names."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if image.ndim == 3:  # OpenCV writes B, G, R(, A)
+        image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR if image.shape[2] == 3 else cv2.COLOR_RGBA2BGRA)
+    ok, data = cv2.imencode(path.suffix, image)
+    assert ok
+    data.tofile(path)
+    return path
+
+
+def _centre(ax):
+    box = ax.get_window_extent()
+    return (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+
+
+def _click(canvas, ax):
+    for name in ("button_press_event", "button_release_event"):
+        canvas.callbacks.process(name, MouseEvent(name, canvas, *_centre(ax), button=1))
 
 
 def test_live_prediction_equals_the_saved_evaluation(trained):
@@ -105,14 +129,24 @@ def test_figures_draw(trained, tmp_path):
     result = classify_images(model, images)
 
     fig = Figure(figsize=DEMO_FIGSIZE)
-    image_axes = draw_demo_grid(fig, model, images, indices, test_labels[indices], result, subtitle="test")
+    image_axes = draw_demo_grid(fig, model, images, test_labels[indices], result, title="test", subtitle="test",
+                                captions=[f"#{i}" for i in indices])
     assert len(image_axes) == len(indices)
     n_correct = int(np.sum(result.predicted == test_labels[indices]))
     assert f"{n_correct} of {len(indices)} correct" in [t.get_text() for t in fig.texts]
     fig.savefig(tmp_path / "grid.png")
 
+    # Pictures whose true class nobody gave: neutral cards, and no score in the header.
     fig = Figure(figsize=DEMO_FIGSIZE)
-    draw_under_the_hood(fig, model, images[1], result, 1, index=17, true_label=int(test_labels[17]))
+    image_axes = draw_demo_grid(fig, model, images, np.full(len(indices), UNKNOWN), result, title="test",
+                                subtitle="test", captions=["a_very_long_file_name_from_a_phone"] * len(indices),
+                                captions_below=True)
+    assert {ax.get_title() for ax in image_axes} == {"? True class not given"}
+    assert not any("correct" in t.get_text() for t in fig.texts)
+    fig.savefig(tmp_path / "grid_unknown.png")
+
+    fig = Figure(figsize=DEMO_FIGSIZE)
+    draw_under_the_hood(fig, model, images[1], result, 1, what="test image #17", true_label=int(test_labels[17]))
     fig.savefig(tmp_path / "under_the_hood.png")
     assert (tmp_path / "grid.png").stat().st_size > 0 and (tmp_path / "under_the_hood.png").stat().st_size > 0
 
@@ -176,21 +210,135 @@ def test_window_controls(script, trained, monkeypatch):
     canvas = window.fig.canvas
     canvas.draw()  # final axes positions
 
-    def centre(ax):
-        box = ax.get_window_extent()
-        return (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
-
     window.on_key(SimpleNamespace(key="n"))  # N: a new random draw
     assert window.rnd.seed == 11 and len(window.image_axes) == 4
 
     canvas.draw()
-    for name in ("button_press_event", "button_release_event"):  # click the button
-        canvas.callbacks.process(name, MouseEvent(name, canvas, *centre(window.button.ax), button=1))
+    _click(canvas, window.buttons[1].ax)  # the "New random images" button
     assert window.rnd.seed == 12
 
     canvas.draw()
     with pytest.warns(UserWarning, match="non-interactive"):  # Agg cannot show the new window
         canvas.callbacks.process("button_press_event",
-                                 MouseEvent("button_press_event", canvas, *centre(window.image_axes[2]), button=1))
+                                 MouseEvent("button_press_event", canvas, *_centre(window.image_axes[2]), button=1))
     assert len(plt.get_fignums()) == 2  # the under-the-hood window opened
+    plt.close("all")
+
+
+# --------------------------------------------------------------------------- #
+# Your own pictures
+# --------------------------------------------------------------------------- #
+def test_a_saved_test_image_is_classified_exactly_like_the_test_image(trained, tmp_path):
+    """A lossless 96 x 96 copy of a test image, even in a folder with an Arabic name, gets the same pixels,
+    histogram and prediction as the test image itself: pictures take exactly the test images' path."""
+    model, test_images, _ = _model_and_test_set(trained)
+    rows = np.array([3, 17, 42])
+    originals = test_images.get(rows)
+    paths = [_save_picture(tmp_path / "صور الاختبار" / f"test_{r}.png", img) for r, img in zip(rows, originals)]
+    pictures = [load_user_image(p, model.params.image_size) for p in paths]
+    images = np.stack([p.image for p in pictures])
+    np.testing.assert_array_equal(images, originals)
+    assert all(p.original_size == (96, 96) for p in pictures)
+    from_files, live = classify_images(model, images), classify_images(model, originals)
+    np.testing.assert_array_equal(from_files.histograms, live.histograms)
+    np.testing.assert_array_equal(from_files.predicted, live.predicted)
+
+
+def test_a_large_wide_picture_is_cut_to_its_centre_and_shrunk(trained, tmp_path):
+    model, test_images, _ = _model_and_test_set(trained)
+    original = test_images.get(np.array([5]))[0]
+    big = original.repeat(2, axis=0).repeat(2, axis=1)  # 192 x 192: every pixel doubled
+    band = np.zeros((192, 48, 3), np.uint8)
+    band[..., 0] = 255  # red bands left and right, which the centre square leaves out
+    picture = load_user_image(_save_picture(tmp_path / "wide.png", np.concatenate([band, big, band], axis=1)),
+                              model.params.image_size)
+    assert picture.original_size == (288, 192)  # width x height of the file
+    # The centre square is the doubled image, and INTER_AREA averages every 2 x 2 block back to one pixel.
+    np.testing.assert_array_equal(picture.image, original)
+
+
+def test_gray_and_transparent_pictures_become_rgb(tmp_path):
+    rgb = read_image_file(_save_picture(tmp_path / "gray.png", np.full((50, 40), 90, np.uint8)))
+    assert rgb.shape == (50, 40, 3) and (rgb == 90).all()
+
+    rgba = np.zeros((20, 30, 4), np.uint8)
+    rgba[:, :15, 2] = 200  # left half: opaque blue
+    rgba[:, :15, 3] = 255  # right half: transparent, and its hidden colour is black
+    rgb = read_image_file(_save_picture(tmp_path / "logo.png", rgba))
+    assert (rgb[:, :15] == [0, 0, 200]).all()  # R, G, B order, like STL-10
+    assert (rgb[:, 15:] == 255).all()  # transparent became white, not black
+
+
+def test_unusable_files_are_reported_by_name(tmp_path):
+    (tmp_path / "notes.jpg").write_text("not a picture")
+    with pytest.raises(ImageFileError, match="notes.jpg: OpenCV cannot read"):
+        load_user_image(tmp_path / "notes.jpg")
+    with pytest.raises(ImageFileError, match="missing.png: cannot open"):
+        load_user_image(tmp_path / "missing.png")
+
+
+def test_true_class_from_the_file_name():
+    names = ["airplane", "bird", "car", "cat", "deer", "dog", "horse", "monkey", "ship", "truck"]
+    cases = {"cat.jpg": "cat", "Cat_2.png": "cat", "my dog (3).jpeg": "dog", "Ship-3.webp": "ship",
+             "car3.jpg": "car", "IMG_2034.jpg": None, "cats.jpg": None, "category.png": None,
+             "cat_and_dog.jpg": None, "قطة.jpg": None}
+    for name, expected in cases.items():
+        assert class_from_filename(Path(name), names) == (UNKNOWN if expected is None else names.index(expected)), name
+
+
+def test_display_name():
+    assert display_name(Path("photos/cat_1.jpg"), 1) == "cat_1"
+    assert display_name(Path("photos/قطة.jpg"), 3) == "image 3"  # matplotlib cannot draw Arabic text correctly
+
+
+def test_script_classifies_your_own_pictures(script, demo_args, trained, tmp_path, capsys):
+    model, test_images, test_labels = _model_and_test_set(trained)
+    folder = tmp_path / "pictures"
+    named = f"{model.class_names[int(test_labels[3])]}_1"
+    _save_picture(folder / f"{named}.png", test_images.get(np.array([3]))[0])
+    _save_picture(folder / "IMG_0001.jpg", test_images.get(np.array([17]))[0])
+    (folder / "notes.txt").write_text("not a picture")  # a folder only contributes its pictures
+    assert script.main(demo_args + ["--no-window", "--images", str(folder)]) == 0
+    out = capsys.readouterr().out
+    assert "2 of your own pictures" in out and "no class in the file name" in out
+    assert "of 1 (the pictures named after their class)" in out
+    png = tmp_path / "png"
+    assert (png / "demo_test_unlabeled_k16_full_linear_your_pictures.png").exists()
+    for stem in (named, "IMG_0001"):  # without a window, every picture's "under the hood" view is saved too
+        assert (png / f"under_the_hood_test_unlabeled_k16_full_linear_picture-{stem}.png").exists()
+
+
+def test_script_reports_unusable_pictures(script, demo_args, tmp_path, capsys):
+    assert script.main(demo_args + ["--no-window", "--images", str(tmp_path / "missing.jpg")]) == 1
+    captured = capsys.readouterr()
+    assert "Skipped missing.jpg: cannot open the file" in captured.out
+    assert "None of the pictures could be read" in captured.err
+    with pytest.raises(SystemExit):
+        script.main(demo_args + ["--images", "a.jpg", "--indices", "3"])
+
+
+def test_window_opens_your_own_pictures(script, trained, tmp_path, monkeypatch):
+    """U and the button open the file dialog (replaced here) and show the chosen pictures."""
+    plt.switch_backend("Agg")
+    model, test_images, test_labels = _model_and_test_set(trained)
+    demo = script.Demo(model, test_images, test_labels, script.read_saved_run(trained, model), out_dir=None)
+    rows = [3, 17, 42]
+    files = [_save_picture(tmp_path / f"{model.class_names[int(test_labels[r])]}_{r}.png", image)
+             for r, image in zip(rows, test_images.get(np.array(rows)))]
+    answers = iter([files, []])  # the three files, then a cancelled dialog
+    monkeypatch.setattr(script, "choose_pictures", lambda fig, folder: next(answers))
+    window = script.DemoWindow(demo, n=4)
+    window.show(demo.run(demo.random_indices(4, 10), 10))
+    canvas = window.fig.canvas
+    canvas.draw()
+
+    _click(canvas, window.buttons[0].ax)  # the "Open your pictures…" button
+    assert window.rnd.pictures is not None and len(window.image_axes) == 3
+    assert window.picture_folder == tmp_path
+    # The class comes from the file names, and lossless copies get the test images' predictions.
+    np.testing.assert_array_equal(window.rnd.true, test_labels[rows])
+    np.testing.assert_array_equal(window.rnd.result.predicted, demo.run(rows).result.predicted)
+
+    window.on_key(SimpleNamespace(key="u"))  # U again, then cancel: the pictures stay
+    assert window.rnd.pictures is not None and len(window.image_axes) == 3
     plt.close("all")
