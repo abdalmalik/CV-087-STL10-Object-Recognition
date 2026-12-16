@@ -147,15 +147,16 @@ statistical tests and the reproducibility check are in **[docs/RESULTS.md](docs/
 ## How it works
 
 ```mermaid
-flowchart LR
-    U["Unlabelled images<br/>(20,000)"] --> K["k-means on 100,000<br/>dense-SIFT descriptors"]
-    K --> V[("Visual vocabulary<br/>k words")]
-    I["Image<br/>96 × 96"] --> S["Dense SIFT<br/>121 patches"]
-    S --> W["Nearest visual word<br/>for each patch"]
-    V --> W
-    W --> H["BoVW histogram<br/>k bins, L1"]
-    H --> C["Linear SVM<br/>C by 5-fold CV"]
-    C --> P(["Predicted class"])
+flowchart TB
+    subgraph learn ["1. Learn the vocabulary once, from unlabelled images"]
+        direction LR
+        U["20,000 unlabelled<br/>images"] --> K["k-means on 100,000<br/>SIFT descriptors"] --> V[("Vocabulary<br/>k visual words")]
+    end
+    subgraph classify ["2. Classify an image"]
+        direction LR
+        I["Image → dense SIFT<br/>121 patches"] --> H["BoVW histogram<br/>nearest word per patch"] --> C["Linear SVM<br/>C by 5-fold CV"] --> P(["Class"])
+    end
+    learn -- "vocabulary" --> classify
 ```
 
 | Step | What it does | Lecture |
@@ -218,15 +219,15 @@ python scripts/download_data.py
 
 | Goal | Command | Time* |
 |---|---|:---:|
-| Look at 50 samples and the class counts | `python scripts/explore_data.py` | seconds |
+| Explore the data (50 samples) | `python scripts/explore_data.py` | seconds |
 | Raw-pixel baseline | `python scripts/run_baseline.py` | 1–2.5 min |
-| Smoke test: 1,000 / 1,000 images, k = 100 | `python scripts/train.py --config configs/quick.yaml` | < 1 min |
-| One full run: unlabelled vocabulary, k = 500 | `python scripts/train.py` | 20–45 s |
-| Labelled vocabulary, k = 2,000 | `python scripts/train.py --vocab-source labeled --k 2000` | 3 min |
-| Labelled vs unlabelled for k = 50 … 2,000 (12 runs) | `python scripts/run_experiments.py` | 13 min |
-| The same on the official 10 folds | `python scripts/run_experiments.py --protocol folds` | 28 min |
-| McNemar's test: labelled vs unlabelled | `python scripts/compare_vocabularies.py` | seconds |
-| Improved model (needs 6.2 GB of feature cache) | `python scripts/train.py --config configs/improved.yaml` | 3 min |
+| Smoke test on a small subset | `python scripts/train.py --config configs/quick.yaml` | < 1 min |
+| One run: unlabelled, k = 500 | `python scripts/train.py` | 20–45 s |
+| One run: labelled, k = 2,000 | `python scripts/train.py --vocab-source labeled --k 2000` | 3 min |
+| Sweep k = 50 … 2,000, both sources | `python scripts/run_experiments.py` | 13 min |
+| Same sweep, official 10 folds | `python scripts/run_experiments.py --protocol folds` | 28 min |
+| McNemar's test | `python scripts/compare_vocabularies.py` | seconds |
+| Improved model (6.2 GB cache) | `python scripts/train.py --config configs/improved.yaml` | 3 min |
 | Live demo | `python scripts/demo.py` | 3 s to open |
 
 \* Measured on an Intel i7-13700HX with 24 threads. A 4-core laptop is several times slower; the
@@ -267,17 +268,17 @@ All options are listed in [the run guide](docs/GUIDE.md#12-live-classroom-demo-s
 
 ```
 CV-087-STL10-Object-Recognition/
-├── configs/              YAML settings: default (the brief's method), improved (extension), quick (smoke test)
-├── src/stl10_bovw/       the library: data, features, vocabulary, encoding, classifier, evaluation, demo
-├── scripts/              command-line entry points: download, explore, baseline, train, sweep, McNemar, demo
-├── tests/                73 pytest unit tests on synthetic STL-10-format data
-├── results/              committed figures, tables, metrics and per-image predictions of every run
-├── docs/                 run guide, detailed results, design notes, problem statement, README images
-├── data/                 default data folder (git-ignored; better: set STL10_DATA_DIR)
-├── .github/workflows/    CI: the unit tests on Python 3.12, 3.13 and 3.14
-├── pyproject.toml        package metadata (pip install -e .)
-├── requirements.txt      pinned, tested versions
-└── LICENSE               MIT
+├── configs/             YAML settings: default (the brief), improved, quick
+├── src/stl10_bovw/      the library: features, vocabulary, BoVW, SVM, demo
+├── scripts/             command-line entry points (train, sweep, demo, ...)
+├── tests/               73 unit tests on synthetic STL-10-format data
+├── results/             figures, tables, metrics and predictions of every run
+├── docs/                run guide, detailed results, design notes, images
+├── data/                default data folder (git-ignored)
+├── .github/workflows/   CI: the unit tests on Python 3.12, 3.13 and 3.14
+├── pyproject.toml       package metadata (pip install -e .)
+├── requirements.txt     pinned, tested versions
+└── LICENSE              MIT
 ```
 
 <details>
@@ -327,14 +328,8 @@ CV-087-STL10-Object-Recognition/
 ## Course context
 
 This is the course project CV-087 of **COM404 Computer Vision** at Al-Farabi University. It follows the course's
-seven-step plan:
-1. set-up;
-2. baseline;
-3. main method;
-4. experiments;
-5. evaluation;
-6. write-up;
-7. a from-scratch check of a fresh clone.
+seven-step plan: set-up → baseline → main method → experiments → evaluation → write-up → a from-scratch check of a
+fresh clone.
 
 It uses three lectures: SIFT (L5), support vector machines (L11), and k-means with the bag of visual words (L12).
 

@@ -218,10 +218,13 @@ def test_window_controls(script, trained, monkeypatch):
     assert window.rnd.seed == 12
 
     canvas.draw()
-    with pytest.warns(UserWarning, match="non-interactive"):  # Agg cannot show the new window
-        canvas.callbacks.process("button_press_event",
-                                 MouseEvent("button_press_event", canvas, *_centre(window.image_axes[2]), button=1))
-    assert len(plt.get_fignums()) == 2  # the under-the-hood window opened
+    # Record fig.show() instead of relying on Agg's "non-interactive" warning: matplotlib skips that
+    # warning on Linux without a display (e.g. the GitHub Actions runner), so it is platform-dependent.
+    shown: list[Figure] = []
+    monkeypatch.setattr(Figure, "show", lambda fig, *args, **kwargs: shown.append(fig))
+    canvas.callbacks.process("button_press_event",
+                             MouseEvent("button_press_event", canvas, *_centre(window.image_axes[2]), button=1))
+    assert len(plt.get_fignums()) == 2 and len(shown) == 1  # the under-the-hood window opened and was shown
     plt.close("all")
 
 
