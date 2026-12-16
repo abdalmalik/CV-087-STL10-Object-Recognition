@@ -145,8 +145,8 @@ What the numbers show:
 
 ## Reproducibility check (Step 7)
 
-On 2026-12-15 the repository (commit ada9367) was cloned into a new folder outside OneDrive and run from
-scratch with the [run guide](GUIDE.md).
+On 2026-12-15 the repository, as of the commit *Step 7: live classroom demo (scripts/demo.py)*, was cloned into a
+new folder outside OneDrive and run from scratch with the [run guide](GUIDE.md).
 * **Environment:** a new venv was installed from `requirements.txt` and got the same versions. Only `urllib3`
   (a dependency of `requests`) was 2.8.1 instead of 2.8.0.
 * **Cache:** the feature cache was empty (`STL10_CACHE_DIR` pointed to a new folder), so every SIFT descriptor and
