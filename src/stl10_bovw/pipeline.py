@@ -393,7 +393,7 @@ def refresh_accuracy_plot(cfg: Config) -> Path | None:
     df = pd.read_csv(table)
     sel = df[(df["experiment"] == cfg.experiment_name) & (df["protocol"] == cfg.data.protocol)
              & (df["kernel"] == cfg.classifier.kernel)]
-    if sel.empty:
+    if sel["k"].nunique() < 2:  # an "effect of vocabulary size" needs at least two sizes
         return None
     baseline = None
     bpath = output_paths(cfg, baseline_run_name(cfg))["metrics"]

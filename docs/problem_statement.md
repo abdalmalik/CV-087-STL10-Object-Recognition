@@ -1,4 +1,4 @@
-# Problem statement (draft: edit before submitting)
+# Problem statement
 
 1. STL-10 has only 500 labelled images per class (5,000 in total) but 100,000 unlabelled images, so a 10-class object recogniser must be trained from very little labelled data.
 2. We learn a visual vocabulary by clustering dense SIFT descriptors of the *unlabelled* images with k-means, describe every image as a bag-of-visual-words histogram, and classify it with an SVM.

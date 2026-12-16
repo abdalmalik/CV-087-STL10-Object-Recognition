@@ -61,6 +61,8 @@ def test_run_bovw_full_protocol(cfg):
     assert model["models"][0]["vocabulary"].shape == (cfg.vocabulary.k, 128)
     table = pd.read_csv(cfg.results_dir / "tables" / RESULTS_TABLE)
     assert table["run_name"].tolist() == [run_name(cfg)]
+    # A single vocabulary size is no curve: the accuracy-vs-k figure needs at least two values of k.
+    assert not (cfg.results_dir / "figures" / "accuracy_vs_k.png").exists()
 
 
 def test_run_bovw_folds_with_labeled_vocabulary(cfg):
