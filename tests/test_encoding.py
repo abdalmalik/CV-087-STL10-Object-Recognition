@@ -1,4 +1,4 @@
-"""BoVW encoding: nearest-word assignment, L1 histograms, Hellinger, spatial pyramid."""
+"""BoVW encoding: nearest-word assignment, L1 histograms, Hellinger, spatial pyramid, colour."""
 
 from __future__ import annotations
 
@@ -68,3 +68,19 @@ def test_encode_images_end_to_end(tmp_path):
     np.testing.assert_allclose(H.sum(axis=1), 1.0, rtol=1e-6)
     expected = np.bincount(E.assign_words(desc[6].astype(np.float32), centers), minlength=10) / 121
     np.testing.assert_allclose(H[0], expected, rtol=1e-6)
+
+
+def test_colour_histogram_is_appended_only_when_switched_on():
+    rng = np.random.default_rng(0)
+    images = rng.integers(0, 256, (3, 96, 96, 3), dtype=np.uint8)
+    bovw = rng.random((3, 10)).astype(np.float32)
+    assert E.append_color(bovw, images, EncodingConfig()) is bovw  # off by default, as in the brief
+    enc = EncodingConfig(color_bins=4)
+    X = E.append_color(bovw, images, enc)
+    assert X.shape == (3, E.feature_dim(10, enc)) == (3, 10 + 4**3) and X.dtype == np.float32
+    np.testing.assert_array_equal(X[:, :10], bovw)  # the BoVW part is untouched
+    np.testing.assert_allclose(X[:, 10:].sum(axis=1), 1.0, rtol=1e-6)  # the colour part is L1-normalised
+    red = np.zeros((1, 96, 96, 3), dtype=np.uint8)
+    red[..., 0] = 255  # pure red: every pixel in the bin (R, G, B) = (3, 0, 0) of 4 x 4 x 4
+    colour = E.append_color(np.zeros((1, 0), dtype=np.float32), red, enc)[0]
+    assert colour[(3 * 4 + 0) * 4 + 0] == 1.0 and colour.sum() == 1.0

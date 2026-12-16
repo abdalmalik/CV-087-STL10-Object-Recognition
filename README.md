@@ -22,11 +22,12 @@ k is swept from 50 to 2,000 words. A 32x32 raw-pixel baseline with a linear SVM 
 
 ## Status and results
 
-Steps 1 and 2 are complete. Step 3 is implemented and covered by 68 unit tests. Step 4's sweep over vocabulary
+Steps 1 and 2 are complete. Step 3 is implemented and covered by 73 unit tests. Step 4's sweep over vocabulary
 source and size has been run under both protocols: all 5,000 training images, and the official 10 folds. McNemar's
 test checks whether the two vocabularies really differ (results below). Step 7 is in progress: `scripts/demo.py` is the
 live classroom demo (step 12 of the guide), and a fresh clone reproduced every committed result exactly (see
-*Reproducibility check* below). Measured on 2026-12-12 on this project's laptop (Intel
+*Reproducibility check* below). An improved model, an extension beyond the brief, reaches 61.2% (see *Improved
+model* below). Measured on 2026-12-12 (the improved model on 2026-12-15) on this project's laptop (Intel
 i7-13700HX, 24 threads, 24 GB RAM, Python 3.14.7):
 
 | Run | Train / test images | Test accuracy (± binomial SE) | Macro-F1 | Wall time |
@@ -35,6 +36,7 @@ i7-13700HX, 24 threads, 24 GB RAM, Python 3.14.7):
 | BoVW: unlabelled vocabulary, k = 500, linear SVM | 5,000 / 8,000 | 43.2% ± 0.6 | 0.422 | 20–45 s |
 | **BoVW: unlabelled vocabulary, k = 2000, linear SVM** | 5,000 / 8,000 | **44.6% ± 0.6** | 0.432 | 3–4 min |
 | BoVW: labelled vocabulary, k = 2000, linear SVM | 5,000 / 8,000 | 44.7% ± 0.6 | 0.432 | 2.7 min |
+| Extension: improved model (denser multi-scale SIFT + 2×2 pyramid + colour, k = 2000, linear SVM) | 5,000 / 8,000 | 61.2% ± 0.5 | 0.604 | 3.1 min |
 | Baseline, official 10 folds | 1,000 per fold / 8,000 | 27.5% ± 0.6 (SD over folds) | 0.253 | 3 min |
 | BoVW: unlabelled vocabulary, k = 1000, official 10 folds | 1,000 per fold / 8,000 | 38.5% ± 0.7 (SD over folds) | 0.368 | 23 s |
 | BoVW: labelled vocabulary, k = 1000, official 10 folds | 1,000 per fold / 8,000 | 38.8% ± 0.6 (SD over folds) | 0.376 | 6.6 min |
@@ -187,6 +189,89 @@ scratch with this README.
   * The regenerated figures were byte-identical too.
   * The demo printed the same tables.
 
+### Improved model (an extension beyond the brief)
+
+**Why.** In the live demo, pictures from the internet were often misclassified, for example a kitten as a deer, a
+German shepherd as a bird and a sika deer as a horse. The main model's per-class results on the 8,000 test images
+explain this:
+* Cats (20.4%) and dogs (16.2%) are its weakest classes.
+* The true class is often close: it is among the three highest scores for 79.8% of the test images.
+* Each image is described by only 121 grayscale patches. These hit about 104 of the 2,000 visual words, with no
+  colour and no layout.
+
+**How the upgrades were chosen.** By 5-fold cross-validation on the 5,000 training images only; no choice used the
+test set. The vocabulary recipe (20,000 unlabelled images, 100,000 descriptors, k = 2000) and the linear SVM stay
+the same. Each row adds one change to the row above:
+
+| Change | Patches per image | Different words per image | CV accuracy |
+|---|---|---|---|
+| Main model (a 16 px patch every 8 px) | 121 | 104 | 43.10% |
+| Denser grid: a patch every 4 px | 441 | 293 | 50.00% |
+| + patches at 4 sizes: 12, 16, 24 and 32 px | 1,575 | 594 | 54.94% |
+| + the image's colour histogram (8 × 8 × 8 RGB bins) | 1,575 | 594 | 56.28% |
+| + 2 × 2 spatial pyramid | 1,575 | 594 | **60.36%** |
+
+Tried but not kept: Hellinger normalisation (42.72% against 43.10%). The colour histogram alone, on the main
+model's grid, gave 46.18%.
+
+**Why each step helps:**
+* **Denser grid (L12).** A histogram of 441 patches estimates an image's word frequencies better than one of 121.
+* **Several patch sizes (L5, scale).** Small patches see fur and texture; large ones see whole parts, such as an eye
+  with the nose.
+* **Colour.** SIFT only sees the grayscale image. Without colour, green grass, blue sky and brown fur look alike.
+* **Spatial pyramid (Lazebnik et al. 2006).** Word histograms of the whole image and of each of its 4 quarters.
+  Plain BoVW ignores where in the image a word occurs.
+
+**Test result.** The test set was used once, after all choices were made. The test accuracy (61.2%) is close to
+the cross-validation estimate (60.4%), so the choices carried over to new images.
+
+| Run | Test accuracy (± binomial SE) | Macro-F1 | CV accuracy | Chosen C |
+|---|---|---|---|---|
+| Main model (unlabelled vocabulary, k = 2000) | 44.6% ± 0.6 | 0.432 | 43.10% | 1e-5 |
+| **Improved model** | **61.2% ± 0.5** | 0.604 | 60.36% | 1e-5 |
+
+Per class (800 test images each):
+
+| Class | airplane | bird | car | cat | deer | dog | horse | monkey | ship | truck |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Main model | 58.0% | 39.4% | 70.0% | 20.4% | 52.1% | 16.2% | 48.9% | 40.8% | 66.0% | 34.5% |
+| Improved model | 78.0% | 53.5% | 78.2% | 45.4% | 59.2% | 26.9% | 74.0% | 53.6% | 77.0% | 66.2% |
+| Gain (points) | +20.0 | +14.1 | +8.2 | +25.0 | +7.1 | +10.7 | +25.1 | +12.8 | +11.0 | +31.7 |
+
+Every class gained, and cats more than doubled. Dogs (26.9%) and cats (45.4%) are still the hardest classes.
+
+**Pictures from the internet.** The demo was tried on 15 downloaded photos (not in the repository): 13 cats (3 of
+them wild cats), 1 sika deer and 1 German shepherd. The sample is small and mostly of the hardest class, so it shows
+the direction, not a rate:
+
+| | Main model | Improved model |
+|---|---|---|
+| True class has the highest score | 1 of 15 | 6 of 15 |
+| True class among the 3 highest scores | 8 of 15 | 13 of 15 |
+
+Of the three examples above, the kitten and the sika deer are now right. The German shepherd is still called a
+bird, but dog is now a close second (0.38 against 0.30); the main model had it third.
+
+**How to train and use it:**
+
+```powershell
+python scripts/train.py --config configs/improved.yaml
+```
+
+* **Outputs** go to `results/improved/`, with models and logs git-ignored, so the main results are never
+  overwritten. The demo then uses this model; `--main` gives the main model.
+* **The main method is unchanged.** `configs/default.yaml` still matches the brief: plain L1 BoVW, no pyramid, no
+  colour.
+* **Costs:**
+  * **Disk:** the dense-SIFT cache takes 6.2 GB (1,575 patches × 128 bytes for 33,000 images). The saved model
+    is enough for the demo, so the cache can be deleted after training.
+  * **Memory:** the SVM fits run 6 at a time (`classifier.n_jobs`), because 24 parallel fits on 10,512 features
+    ran out of the laptop's 24 GB of RAM.
+  * **Time:** 3 min 06 s on this laptop, with the vocabulary already cached. Dense SIFT for all 33,000 images took
+    47 s and the SVM tuning 63 s.
+  * **The demo stays fast:** classifying one of your pictures takes about 14 ms, and 8 test images 64 ms.
+* **Limits:** it is still a classical bag of words, with no deep learning (brief, line 38).
+
 ## Project structure
 
 ```
@@ -195,14 +280,15 @@ scratch with this README.
 ├── pyproject.toml             package metadata (pip install -e .)
 ├── requirements.txt           pinned, tested versions
 ├── configs/
-│   ├── default.yaml           full experiment settings
+│   ├── default.yaml           full experiment settings (the brief's main method)
+│   ├── improved.yaml          improved model, an extension beyond the brief -> results/improved/
 │   └── quick.yaml             smoke test (subsets, small k) -> results/quick/
 ├── src/stl10_bovw/
 │   ├── config.py              YAML -> validated dataclasses, env vars, CLI overrides
 │   ├── data.py                download (resumable), MD5, safe extraction, memmap loading, folds
 │   ├── features.py            dense SIFT grid + chunked disk cache; baseline features
 │   ├── vocabulary.py          fair descriptor sampling + MiniBatchKMeans vocabularies
-│   ├── encoding.py            nearest-word assignment, BoVW histograms (+ optional pyramid)
+│   ├── encoding.py            nearest-word assignment, BoVW histograms (+ optional pyramid, colour)
 │   ├── classifier.py          SVM pipelines (linear / chi2 / chi2_approx), CV tuning of C
 │   ├── evaluation.py          accuracy, per-class accuracy, macro-F1, confusion matrices, predictions
 │   ├── significance.py        McNemar's test (+ Holm correction): labelled vs unlabelled, image by image
@@ -221,7 +307,7 @@ scratch with this README.
 ├── tests/                     pytest on synthetic STL-10-format data (no download needed)
 ├── docs/problem_statement.md  3-line problem statement (draft)
 ├── data/                      default data folder (git-ignored; better: STL10_DATA_DIR)
-└── results/                   figures/, tables/, metrics/, predictions/ (+ models/, logs/, quick/, demo/ git-ignored)
+└── results/                   figures/, tables/, metrics/, predictions/, improved/ (+ models/, logs/, quick/, demo/ git-ignored)
 ```
 
 `pipeline.py`, `significance.py`, `compare_vocabularies.py` and the two `demo.py` files are additions to the
@@ -305,13 +391,13 @@ python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-Check the installation (all 68 tests use small synthetic images, so no download is needed):
+Check the installation (all 73 tests use small synthetic images, so no download is needed):
 
 ```powershell
 python -m pytest -q
 ```
 
-Expected: `68 passed` in under a minute (18 s on this project's laptop).
+Expected: `73 passed` in under a minute (28 s on this project's laptop).
 
 ### 5. Download and verify the dataset (optionally outside OneDrive)
 
@@ -491,13 +577,19 @@ predictions file; the script names them, and they need to be re-run first.
 | Logs (git-ignored) | `results/logs/` |
 
 Run names look like `default_unlabeled_k500_full_linear` (experiment, source, k, protocol, kernel).
-Smoke-test outputs live under `results/quick/` with the same layout.
+Smoke-test outputs live under `results/quick/` and the improved model's under `results/improved/`, with the
+same layout.
 
 ### 12. Live classroom demo (Step 7)
 
-Nothing is trained in class. The demo loads a model saved by steps 9–10 from `results/models/` and classifies
-random **test** images, which were never used to build the vocabulary or to train the SVM. It needs the saved model
-and the two test files (`test_X.bin`, `test_y.bin`), not the 2.8 GB unlabelled file.
+Nothing is trained in class. The demo loads a saved model and classifies random **test** images, which were never
+used to build the vocabulary or to train the SVM. It needs the saved model and the two test files (`test_X.bin`,
+`test_y.bin`), not the 2.8 GB unlabelled file.
+* **Which model:** the improved model (see *Improved model* above) once
+  `python scripts/train.py --config configs/improved.yaml` has saved it. Otherwise the brief's main model from
+  steps 9–10 (unlabelled vocabulary, k = 2000).
+* `--main` always picks the main model, and so does any of `--vocab-source`, `--k` or `--protocol`.
+* The console's first lines say which model is running.
 
 ```powershell
 $env:STL10_DATA_DIR = "$HOME\stl10_data"
@@ -511,7 +603,8 @@ A window opens with 8 random test images. Each one shows the verdict (✓ Correc
 predicted class, and the image's BoVW histogram. **Click an image** to see how the model sees it:
 * the dense SIFT grid (L5);
 * one patch and its 128-number descriptor;
-* the BoVW histogram that is the SVM's input (L12);
+* the BoVW histogram that is the SVM's input (L12). The improved model's SVM also gets the same histogram for each
+  quarter of the image, and the colour histogram;
 * the ten SVM scores, of which the highest wins (L11).
 
 **Press N** (or the button) for new random images, and **Q** to close a window.
@@ -520,17 +613,17 @@ predicted class, and the image's BoVW histogram. **Click an image** to see how t
 computer: JPG, PNG, BMP, WebP, TIFF or GIF. Each one goes through exactly the same steps as a test image: dense
 SIFT, nearest visual words, BoVW histogram, and the same saved SVM. Click a card to see how the model sees it.
 * **Each picture is shrunk first.** The model only knows 96 × 96 images, the size of STL-10. So the demo cuts the
-  centre square out of the picture and shrinks it to 96 × 96, and a 16 × 16 patch then covers the same share of
-  the picture as in training. The card shows exactly this small image. Pictures where the object fills the middle
+  centre square out of the picture and shrinks it to 96 × 96, and each patch then covers the same share of the
+  picture as in training. The card shows exactly this small image. Pictures where the object fills the middle
   work best.
 * **✓ or ✗ needs the true class, and only you know it.** Put the class in the file name, for example `cat_1.jpg`
   or `my dog.png`. Otherwise the card says "? True class not given" and shows only the prediction.
 * **The model knows only the 10 STL-10 classes.** A picture of anything else, such as a person or a chair, still
   gets the class with the highest score.
-* **Checked with the real model:**
+* **Checked with the real main model:**
   * test image #3709 saved as a PNG file scored ship +0.437 and airplane +0.248, exactly as in the random demo;
   * a grayscale copy of test image #2855 scored exactly like the colour image, because SIFT only uses the
-    grayscale image.
+    grayscale image. The improved model also uses colour, so for it a grayscale copy scores differently.
   The unit tests check that a lossless copy of a test image gets the test image's histogram and prediction.
 * **Files OpenCV cannot read:** iPhone photos (HEIC) and AVIF files must be saved as JPG first. The demo names
   such files and says why, instead of failing.
@@ -545,7 +638,8 @@ SIFT, nearest visual words, BoVW histogram, and the same saved SVM. Click a card
 | `--images cat_1.jpg D:\photos` | your own pictures instead of test images: files, or folders of pictures. With `--no-window` it also saves every picture's "under the hood" view. |
 | `--explain 130` | only the "under the hood" view of test image 130 |
 | `--vocab-source labeled` | the model with the labelled vocabulary. With the same `--seed` it sees the same images. |
-| `--k 500`, `--protocol folds --split fold3` | another saved model (default: unlabelled vocabulary, k = 2000, full protocol) |
+| `--main` | the brief's main model, even when the improved model is trained |
+| `--k 500`, `--protocol folds --split fold3` | another saved model of the main method (default: unlabelled vocabulary, k = 2000, full protocol) |
 | `--no-window`, `--save` | save PNGs to `results/demo/` instead of, or as well as, opening a window |
 
 * **Measured:**

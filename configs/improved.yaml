@@ -1,0 +1,73 @@
+# Improved model: an extension beyond the brief, kept apart from the main method.
+#   python scripts/train.py --config configs/improved.yaml
+# Same pipeline as default.yaml (dense SIFT -> k-means vocabulary from unlabelled images -> BoVW -> linear SVM),
+# with three classical upgrades. Each was chosen by 5-fold cross-validation on the 5,000 training images only;
+# the test set was not used for any of these choices. CV accuracy, k = 2000:
+#   main model (step 8, 16 px patches)            43.10%
+#   + denser grid (step 4)                        50.00%
+#   + patches at 4 sizes (12/16/24/32 px)         54.94%
+#   + colour histogram                            56.28%
+#   + 2x2 spatial pyramid                         60.36%
+#   (Hellinger normalisation was also tried: 42.72% vs 43.10%, so it stays off.)
+# Results go to results/improved/ so they never overwrite the main results. The live demo uses this model
+# once it exists (python scripts/demo.py; add --main for the brief's model).
+# Disk: the dense-SIFT cache for these settings takes 6.2 GB (33,000 images x 1,575 patches x 128 bytes).
+
+experiment_name: improved
+seed: 42
+n_jobs: -1
+log_level: INFO
+
+paths:
+  data_dir: data      # STL10_DATA_DIR / --data-dir still take precedence
+  cache_dir: null
+  results_dir: results/improved
+
+data:
+  protocol: full
+  folds: null
+  train_per_class: null
+  test_per_class: null
+
+features:
+  step: 4                       # 4x denser than the main model: 441 instead of 121 patches of 16 px
+  patch_sizes: [12, 16, 24, 32] # 4 sizes: 12 px sees fur and texture, 32 px whole parts (eye + nose): 1,575 patches
+  sigma: 1.6
+  rootsift: false
+  chunk_size: 1000
+
+vocabulary:                     # identical to the main model
+  source: unlabeled
+  k: 2000
+  k_sweep: [2000]
+  n_descriptors: 100000
+  n_unlabeled_images: 20000
+  kmeans:
+    batch_size: 4096
+    max_iter: 100
+    n_init: 3
+    max_no_improvement: 50
+    reassignment_ratio: 0.01
+
+encoding:
+  normalization: l1
+  hellinger: false
+  pyramid_levels: 2             # whole image + its 4 quarters (Lazebnik et al. 2006): 5 x 2,000 BoVW values
+  color_bins: 8                 # + the image's 8x8x8 RGB colour histogram: 512 values
+  batch_images: 1000
+
+classifier:
+  kernel: linear
+  standardize: true
+  # 10,512 features need more regularisation (smaller C) than 2,000; in CV the best C was 1e-5, inside this grid.
+  c_grid: [0.0000001, 0.000001, 0.00001, 0.0001]
+  c_grid_chi2: [0.001, 0.01, 0.1, 1.0, 10.0]
+  cv_folds: 5
+  max_iter: 5000
+  # Each parallel SVM fit holds about 1 GB of features here; 24 at once ran out of memory on a 24 GB laptop.
+  n_jobs: 6
+
+baseline:
+  features: tiny_image
+  tiny_size: 32
+  hist_bins: 8

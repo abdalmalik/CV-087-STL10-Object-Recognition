@@ -7,8 +7,14 @@ the vocabulary or to train the SVM. Your own pictures go through exactly the
 same steps, after being cut to their centre square and shrunk to 96 x 96 px,
 the size of the STL-10 images the model learned from.
 
+Which model: the improved model (configs/improved.yaml: denser multi-scale SIFT,
+2x2 spatial pyramid and colour) once it is trained, otherwise the brief's main
+model (plain BoVW, unlabelled vocabulary, k = 2000). --main, --vocab-source, --k,
+--protocol, --config or --model pick another one.
+
 Examples:
-    python scripts/demo.py                          # window: 8 random test images (unlabelled vocabulary, k = 2000)
+    python scripts/demo.py                          # window: 8 random test images
+    python scripts/demo.py --main                   # the brief's main model, even if the improved one exists
     python scripts/demo.py --n 5 --seed 7           # 5 images; the same seed always draws the same images
     python scripts/demo.py --vocab-source labeled   # the model with the labelled vocabulary instead
     python scripts/demo.py --indices 4 130 7999     # chosen test images (0-based test-set indices)
@@ -54,6 +60,8 @@ from stl10_bovw.demo import (DEMO_FIGSIZE, IMAGE_TYPES, MAX_IMAGES, UNKNOWN, Ima
 from stl10_bovw.pipeline import output_paths, run_name
 from stl10_bovw.plotting import INK_2
 from stl10_bovw.utils import load_json
+
+IMPROVED_CONFIG_PATH = DEFAULT_CONFIG_PATH.parent / "improved.yaml"  # the extension model (see README)
 
 
 # --------------------------------------------------------------------------- #
@@ -146,6 +154,8 @@ class Demo:
         if s.accuracy is not None:
             parts += [f"trained on {s.n_train:,} labelled images",
                       f"{100 * s.accuracy:.2f}% correct on all {s.n_test:,} test images"]
+        if self.model.upgrades():  # the improved model's longer description gets a line of its own
+            return parts[0] + "\n" + "  ·  ".join(parts[1:])
         return "  ·  ".join(parts)
 
 
@@ -154,8 +164,11 @@ def fresh_seed() -> int:
     return secrets.randbelow(1_000_000)
 
 
-def read_saved_run(cfg: Config, model: TrainedModel) -> SavedRun:
-    paths = output_paths(cfg, model.name)
+def read_saved_run(model: TrainedModel) -> SavedRun:
+    """Test metrics and predictions saved with the model, in the results folder it was saved to."""
+    results = model.path.parent.parent  # <results>/models/<run>.joblib -> <results>
+    paths = {"metrics": results / "metrics" / f"{model.name}.json",
+             "predictions": results / "predictions" / f"{model.name}.csv"}
     run = SavedRun()
     if paths["metrics"].exists():
         for m in load_json(paths["metrics"]).get("per_split", []):
@@ -225,6 +238,8 @@ def print_header(demo: Demo) -> None:
               f"correct on all {s.n_test:,} test images")
     else:
         print("       (no saved metrics for this model in the results folder)")
+    if m.upgrades():
+        print("       the improved model (configs/improved.yaml); for the brief's main model add --main")
 
 
 def score_digits(scores: np.ndarray) -> int:
@@ -470,14 +485,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH,
                    help="config that says where the data and results are (default: configs/default.yaml)")
     p.add_argument("--data-dir", default=None, help="dataset folder; overrides $STL10_DATA_DIR and the config")
-    p.add_argument("--vocab-source", choices=VOCAB_SOURCES, default="unlabeled",
-                   help="which saved model: vocabulary built from unlabelled (default) or labelled images")
-    p.add_argument("--k", type=int, default=2000, help="vocabulary size of the saved model (default: 2000)")
-    p.add_argument("--protocol", choices=PROTOCOLS, default="full",
+    p.add_argument("--main", action="store_true",
+                   help="use the brief's main model (plain BoVW), even if the improved model is trained")
+    p.add_argument("--vocab-source", choices=VOCAB_SOURCES, default=None,
+                   help="main-method model: vocabulary built from unlabelled (default) or labelled images")
+    p.add_argument("--k", type=int, default=None, help="main-method model: vocabulary size (default: 2000)")
+    p.add_argument("--protocol", choices=PROTOCOLS, default=None,
                    help="full (default: SVM trained on all 5,000 images) or folds (official 1,000-image folds)")
     p.add_argument("--split", default=None, help="folds models only: which fold, e.g. fold3 (default: the first)")
     p.add_argument("--model", type=Path, default=None,
-                   help="a saved model file (.joblib); replaces --vocab-source, --k and --protocol")
+                   help="a saved model file (.joblib); replaces --main, --vocab-source, --k and --protocol")
     p.add_argument("--n", type=int, default=8, help=f"number of random test images, 1-{MAX_IMAGES} (default: 8)")
     p.add_argument("--seed", type=int, default=None, help="seed of the random draw (default: a new one, printed)")
     p.add_argument("--indices", type=int, nargs="+", default=None, metavar="I",
@@ -494,9 +511,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error(f"--n must be between 1 and {MAX_IMAGES}")
     if args.indices and len(args.indices) > MAX_IMAGES:
         p.error(f"give at most {MAX_IMAGES} --indices")
+    if args.model and (args.main or args.vocab_source or args.k is not None or args.protocol):
+        p.error("--model cannot be combined with --main, --vocab-source, --k or --protocol")
     if args.images and (args.indices or args.explain is not None):
         p.error("--images cannot be combined with --indices or --explain")
     return args
+
+
+def improved_model_path(data_dir: str | None = None) -> Path | None:
+    """Where scripts/train.py --config configs/improved.yaml saves the improved model (None: no such config)."""
+    if not IMPROVED_CONFIG_PATH.exists():
+        return None
+    cfg = load_config(IMPROVED_CONFIG_PATH, [("paths.data_dir", data_dir)] if data_dir else None)
+    return output_paths(cfg, run_name(cfg))["model"]
+
+
+def choose_model_path(args: argparse.Namespace, cfg: Config) -> Path:
+    """--model; else the improved model once it is trained, unless another model was asked for.
+
+    --main, --vocab-source, --k, --protocol and a --config of its own all ask for the model that config
+    describes (``--config configs/improved.yaml`` is therefore the improved model too).
+    """
+    if args.model:
+        return args.model
+    configured = output_paths(cfg, run_name(cfg))["model"]
+    asked = (args.main or args.vocab_source or args.k is not None or args.protocol
+             or Path(args.config).resolve() != DEFAULT_CONFIG_PATH.resolve())
+    if asked:
+        return configured
+    improved = improved_model_path(args.data_dir)
+    return improved if improved is not None and improved.exists() else configured
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -504,12 +548,13 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # a file name the console cannot show prints as '?', not a crash
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
-    overrides = [("vocabulary.source", args.vocab_source), ("vocabulary.k", args.k), ("data.protocol", args.protocol)]
+    overrides = [("vocabulary.source", args.vocab_source or "unlabeled"),
+                 ("vocabulary.k", 2000 if args.k is None else args.k), ("data.protocol", args.protocol or "full")]
     if args.data_dir:
         overrides.append(("paths.data_dir", args.data_dir))
     cfg = load_config(args.config, overrides)
 
-    model_path = args.model or output_paths(cfg, run_name(cfg))["model"]
+    model_path = choose_model_path(args, cfg)
     if not model_path.exists():
         print(missing_model_message(model_path, cfg), file=sys.stderr)
         return 1
@@ -537,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Cannot open a window ({exc}); saving PNGs instead.")
             window = False
     out_dir = (args.out_dir or cfg.results_dir / "demo") if (args.save or not window) else None
-    demo = Demo(model, test_images, test_labels, read_saved_run(cfg, model), out_dir)
+    demo = Demo(model, test_images, test_labels, read_saved_run(model), out_dir)
     print_header(demo)
 
     if args.explain is not None:

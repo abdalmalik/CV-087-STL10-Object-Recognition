@@ -1,0 +1,11 @@
+,pred_airplane,pred_bird,pred_car,pred_cat,pred_deer,pred_dog,pred_horse,pred_monkey,pred_ship,pred_truck
+true_airplane,624,26,49,0,2,7,5,3,73,11
+true_bird,78,428,19,81,40,22,18,99,7,8
+true_car,17,13,626,6,2,4,7,7,26,92
+true_cat,9,64,20,363,98,57,47,113,12,17
+true_deer,19,33,15,73,474,27,109,28,15,7
+true_dog,25,65,7,89,89,215,149,140,9,12
+true_horse,15,14,14,16,33,38,592,60,3,15
+true_monkey,7,76,10,79,59,63,69,429,3,5
+true_ship,55,9,43,6,7,1,1,2,616,60
+true_truck,42,8,119,6,4,6,8,8,69,530

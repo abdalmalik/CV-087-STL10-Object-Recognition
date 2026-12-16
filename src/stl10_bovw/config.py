@@ -90,6 +90,9 @@ class EncodingConfig:
     normalization: str = "l1"  # l1 (default, as in the brief) | l2 | none
     hellinger: bool = False  # optional power/Hellinger mapping
     pyramid_levels: int = 1  # 1 = plain BoVW; 2 = + 2x2 spatial pyramid
+    # 0 = off (as in the brief). 8 = append each image's global 8x8x8 RGB colour histogram (512 values):
+    # SIFT only sees the grayscale image (L5), so colour (grass, sky, fur) is otherwise lost.
+    color_bins: int = 0
     batch_images: int = 1000  # images per encoding batch (memory control)
 
 
@@ -101,6 +104,9 @@ class ClassifierConfig:
     # chi2 kernels work on the raw (L1) histograms, not standardised ones, so C lives on another scale
     c_grid_chi2: list[float] = field(default_factory=lambda: [0.001, 0.01, 0.1, 1.0, 10.0])
     cv_folds: int = 5  # stratified CV on the training data only
+    # Parallel SVM fits; None = the global n_jobs. Each fit holds its own copies of the features (about
+    # 1 GB at 10,000 features and 4,000 images), so large feature vectors need fewer of them.
+    n_jobs: int | None = None
 
     def grid_for_kernel(self) -> list[float]:
         """The C values searched for the configured kernel."""
@@ -193,6 +199,7 @@ class Config:
         check(e.normalization in NORMALIZATIONS, f"encoding.normalization must be one of {NORMALIZATIONS}")
         check(e.pyramid_levels in (1, 2, 3), "encoding.pyramid_levels must be 1, 2 or 3")
         check(e.batch_images > 0, "encoding.batch_images must be > 0")
+        check(e.color_bins == 0 or 2 <= e.color_bins <= 16, "encoding.color_bins must be 0 (off) or 2..16")
         c = self.classifier
         check(c.kernel in KERNELS, f"classifier.kernel must be one of {KERNELS}")
         check(len(c.c_grid) > 0 and all(x > 0 for x in c.c_grid), "classifier.c_grid must hold values > 0")
@@ -200,6 +207,8 @@ class Config:
               "classifier.c_grid_chi2 must hold values > 0")
         check(c.cv_folds >= 2, "classifier.cv_folds must be >= 2")
         check(c.max_iter > 0, "classifier.max_iter must be > 0")
+        check(c.n_jobs is None or c.n_jobs == -1 or c.n_jobs > 0,
+              "classifier.n_jobs must be null (use n_jobs), -1 (all cores) or a positive number")
         b = self.baseline
         check(b.features in BASELINE_FEATURES, f"baseline.features must be one of {BASELINE_FEATURES}")
         check(b.tiny_size >= 4 and b.hist_bins >= 2, "baseline sizes invalid")

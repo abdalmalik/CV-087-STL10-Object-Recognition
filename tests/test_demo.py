@@ -202,7 +202,7 @@ def test_window_controls(script, trained, monkeypatch):
     """The window's handlers, driven with synthetic mouse and key events (Agg: no real window)."""
     plt.switch_backend("Agg")
     model, test_images, test_labels = _model_and_test_set(trained)
-    demo = script.Demo(model, test_images, test_labels, script.read_saved_run(trained, model), out_dir=None)
+    demo = script.Demo(model, test_images, test_labels, script.read_saved_run(model), out_dir=None)
     seeds = iter([11, 12])
     monkeypatch.setattr(script, "fresh_seed", lambda: next(seeds))
     window = script.DemoWindow(demo, n=4)
@@ -321,7 +321,7 @@ def test_window_opens_your_own_pictures(script, trained, tmp_path, monkeypatch):
     """U and the button open the file dialog (replaced here) and show the chosen pictures."""
     plt.switch_backend("Agg")
     model, test_images, test_labels = _model_and_test_set(trained)
-    demo = script.Demo(model, test_images, test_labels, script.read_saved_run(trained, model), out_dir=None)
+    demo = script.Demo(model, test_images, test_labels, script.read_saved_run(model), out_dir=None)
     rows = [3, 17, 42]
     files = [_save_picture(tmp_path / f"{model.class_names[int(test_labels[r])]}_{r}.png", image)
              for r, image in zip(rows, test_images.get(np.array(rows)))]
@@ -342,3 +342,67 @@ def test_window_opens_your_own_pictures(script, trained, tmp_path, monkeypatch):
     window.on_key(SimpleNamespace(key="u"))  # U again, then cancel: the pictures stay
     assert window.rnd.pictures is not None and len(window.image_axes) == 3
     plt.close("all")
+
+
+# --------------------------------------------------------------------------- #
+# The improved model (configs/improved.yaml): several patch sizes, 2x2 pyramid, colour
+# --------------------------------------------------------------------------- #
+@pytest.fixture(scope="module")
+def trained_improved(synthetic_dataset, tmp_path_factory):
+    """A small model with the improved model's upgrades, trained and saved like a real run."""
+    root = tmp_path_factory.mktemp("demo_improved")
+    cfg = tiny_config(synthetic_dataset["data_dir"], root / "results", root / "cache")
+    cfg.experiment_name = "improved"
+    cfg.features.step, cfg.features.patch_sizes = 16, [16, 32]  # 36 + 25 = 61 patches, to stay fast
+    cfg.encoding.pyramid_levels, cfg.encoding.color_bins = 2, 4
+    cfg.classifier.n_jobs = 1
+    cfg.validate()
+    run_bovw(cfg)
+    return cfg
+
+
+def test_improved_model_live_prediction_equals_the_saved_evaluation(trained_improved, tmp_path):
+    model, test_images, test_labels = _model_and_test_set(trained_improved)
+    assert model.upgrades() == ["SIFT every 16 px at 2 sizes (16–32 px)", "2×2 spatial pyramid", "colour histogram"]
+    rows = np.arange(len(test_labels))
+    images = test_images.get(rows)
+    result = classify_images(model, images)
+    # The SVM sees 5 word histograms (whole image + 4 quarters) and the 4 x 4 x 4 colour histogram...
+    assert result.histograms.shape == (len(rows), 5 * model.k + 4**3)
+    assert result.words.shape == (len(rows), 61)
+    # ...computed live exactly as in training, so every prediction equals the saved one.
+    saved = pd.read_csv(output_paths(trained_improved, run_name(trained_improved))["predictions"])
+    np.testing.assert_array_equal(result.predicted, saved["pred_full"].to_numpy())
+
+    fig = Figure(figsize=DEMO_FIGSIZE)
+    draw_demo_grid(fig, model, images[:8], test_labels[:8], _subset(result, 8), title="test",
+                   subtitle="line 1\nline 2", captions=[f"#{i}" for i in range(8)])
+    fig.savefig(tmp_path / "grid_improved.png")
+    fig = Figure(figsize=DEMO_FIGSIZE)
+    draw_under_the_hood(fig, model, images[1], result, 1, what="test image #1", true_label=int(test_labels[1]))
+    texts = " ".join(t.get_text() for t in fig.texts) + " ".join(ax.get_xlabel() for ax in fig.axes)
+    assert "colour histogram" in texts and "4 image regions" in texts  # says what else the SVM gets
+    fig.savefig(tmp_path / "under_the_hood_improved.png")
+
+
+def _subset(result, n):
+    return type(result)(*(getattr(result, f)[:n] for f in ("descriptors", "words", "histograms", "scores",
+                                                              "predicted")))
+
+
+def test_script_prefers_the_improved_model(script, demo_args, trained_improved, monkeypatch, capsys):
+    improved = output_paths(trained_improved, run_name(trained_improved))["model"]
+    monkeypatch.setattr(script, "improved_model_path", lambda data_dir=None: improved)
+    monkeypatch.setattr(script, "DEFAULT_CONFIG_PATH", Path(demo_args[1]))  # the test config acts as the default
+    no_k = [a for i, a in enumerate(demo_args) if i not in (0, 1, demo_args.index("--k"), demo_args.index("--k") + 1)]
+    assert script.main(no_k + ["--no-window", "--n", "3", "--seed", "1"]) == 0  # nothing asked for: improved
+    out = capsys.readouterr().out
+    assert "Model: improved_unlabeled_k16_full_linear" in out and "add --main" in out
+    assert "Same prediction as the saved evaluation for 3 of 3 images." in out  # read from its own results folder
+    # --main, or any main-method choice (--k here), still gives the brief's model.
+    assert script.main(no_k + ["--no-window", "--n", "3", "--seed", "1", "--main", "--k", "16"]) == 0
+    assert "Model: test_unlabeled_k16_full_linear" in capsys.readouterr().out
+    assert script.main(demo_args + ["--no-window", "--n", "3", "--seed", "1"]) == 0  # --config and --k given
+    assert "Model: test_unlabeled_k16_full_linear" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        script.parse_args(["--model", "model.joblib", "--main"])

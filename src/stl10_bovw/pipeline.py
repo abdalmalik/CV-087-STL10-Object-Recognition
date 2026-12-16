@@ -32,7 +32,7 @@ import pandas as pd
 from . import data as D
 from .classifier import train_classifier
 from .config import Config
-from .encoding import encode_images
+from .encoding import append_color, encode_images
 from .evaluation import aggregate_metrics, compute_metrics, save_confusion_csv, save_predictions_csv
 from .features import (DescriptorStore, DenseSiftParams, cached_dense_sift, color_histogram_features,
                        grid_positions, tiny_image_features)
@@ -199,6 +199,21 @@ def _accuracy_text(result: dict) -> str:
 # --------------------------------------------------------------------------- #
 # Main method: dense SIFT + BoVW + SVM
 # --------------------------------------------------------------------------- #
+def svm_jobs(cfg: Config) -> int:
+    """Parallel SVM fits: classifier.n_jobs if set (large feature vectors need fewer), else n_jobs."""
+    return cfg.classifier.n_jobs if cfg.classifier.n_jobs is not None else cfg.n_jobs
+
+
+def with_color(cfg: Config, raw_dir: Path, split: str, rows: np.ndarray, X: np.ndarray) -> np.ndarray:
+    """Append each image's colour histogram to its BoVW vector when encoding.color_bins > 0."""
+    if not cfg.encoding.color_bins:
+        return X
+    source = D.STL10Images(raw_dir, split)
+    batch = cfg.encoding.batch_images
+    return np.concatenate([append_color(X[s:s + batch], source.get(rows[s:s + batch]), cfg.encoding)
+                           for s in range(0, len(rows), batch)])
+
+
 def run_bovw(cfg: Config, *, save: bool = True) -> dict:
     """One complete run of the main method for ``cfg`` (one source, one k)."""
     set_global_seed(cfg.seed)
@@ -234,14 +249,15 @@ def run_bovw(cfg: Config, *, save: bool = True) -> dict:
                                      **vocab_args)
         X_train = encode_images(train_store, train_idx, vocab, cfg.encoding, desc=f"encode train ({split_name})",
                                 **enc_args)
+        X_train = with_color(cfg, pdata.raw_dir, "train", train_idx, X_train)
         vkey = vocab.meta["cache_key"]
         if vkey not in test_cache:
             test_cache.clear()  # per-fold labelled vocabularies: keep only the current one
-            test_cache[vkey] = encode_images(test_store, pdata.test_idx, vocab, cfg.encoding, desc="encode test",
-                                             **enc_args)
+            X_test = encode_images(test_store, pdata.test_idx, vocab, cfg.encoding, desc="encode test", **enc_args)
+            test_cache[vkey] = with_color(cfg, pdata.raw_dir, "test", pdata.test_idx, X_test)
         X_test = test_cache[vkey]
 
-        fit = train_classifier(X_train, pdata.y_train[train_idx], cfg.classifier, seed=cfg.seed, n_jobs=cfg.n_jobs)
+        fit = train_classifier(X_train, pdata.y_train[train_idx], cfg.classifier, seed=cfg.seed, n_jobs=svm_jobs(cfg))
         y_pred = fit.model.predict(X_test)
         predictions[split_name] = y_pred
         m = compute_metrics(pdata.y_test[pdata.test_idx], y_pred, pdata.class_names)
@@ -317,7 +333,8 @@ def run_baseline(cfg: Config, *, save: bool = True) -> dict:
     per_split, models = [], []
     predictions: dict[str, np.ndarray] = {}
     for split_name, train_idx in pdata.splits:
-        fit = train_classifier(F_train[train_idx], pdata.y_train[train_idx], clf_cfg, seed=cfg.seed, n_jobs=cfg.n_jobs)
+        fit = train_classifier(F_train[train_idx], pdata.y_train[train_idx], clf_cfg, seed=cfg.seed,
+                               n_jobs=svm_jobs(cfg))
         predictions[split_name] = fit.model.predict(F_test)
         m = compute_metrics(pdata.y_test[pdata.test_idx], predictions[split_name], pdata.class_names)
         m.update({"split": split_name, "n_train": int(len(train_idx)), "best_C": fit.best_C,

@@ -18,6 +18,9 @@ Optional, off by default:
     * Spatial pyramid (Lazebnik et al. 2006): histograms of the whole image
       plus 2x2 (and 4x4) sub-regions, concatenated with the standard weights,
       adding coarse layout information.
+    * Colour histogram (``encoding.color_bins``): each image's global RGB
+      histogram appended after the BoVW part. SIFT sees only the grayscale
+      image (L5), so without it colour (grass, sky, fur) is lost.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from sklearn.metrics import pairwise_distances_argmin
 from tqdm.auto import tqdm
 
 from .config import EncodingConfig
-from .features import DescriptorStore, prepare_descriptors
+from .features import DescriptorStore, color_histogram_features, prepare_descriptors
 from .vocabulary import Vocabulary
 
 logger = logging.getLogger(__name__)
@@ -64,6 +67,23 @@ def pyramid_cells(positions: np.ndarray, image_size: int, levels: int) -> list[n
 
 def histogram_dim(k: int, levels: int) -> int:
     return k * sum(4**level for level in range(levels))
+
+
+def feature_dim(k: int, enc_cfg: EncodingConfig) -> int:
+    """Length of the vector the SVM sees: the BoVW part plus the optional colour histogram."""
+    return histogram_dim(k, enc_cfg.pyramid_levels) + (enc_cfg.color_bins**3 if enc_cfg.color_bins else 0)
+
+
+def append_color(vectors: np.ndarray, images: np.ndarray, enc_cfg: EncodingConfig) -> np.ndarray:
+    """The full SVM input: BoVW vectors, then each image's global colour histogram if switched on.
+
+    ``images`` are the RGB images the rows of ``vectors`` belong to, in the same order. Training,
+    evaluation and the live demo all call this, so the colour part is computed the same way everywhere.
+    """
+    if not enc_cfg.color_bins:
+        return vectors
+    colour = color_histogram_features(np.asarray(images), enc_cfg.color_bins)  # L1: sums to 1 per image
+    return np.hstack([vectors, colour]).astype(np.float32, copy=False)
 
 
 def word_histograms(words: np.ndarray, k: int, cells: list[np.ndarray] | None = None,

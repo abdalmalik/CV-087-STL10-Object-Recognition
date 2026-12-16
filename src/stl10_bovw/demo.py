@@ -23,6 +23,10 @@ cut to its centre square and shrunk to 96 x 96 px, the size of the STL-10
 images the model learned from, and then goes through ``classify_images`` like a
 test image.
 
+The improved model (``configs/improved.yaml``) takes the same path with a
+denser grid of patches at four sizes, a 2x2 spatial pyramid, and each image's
+colour histogram appended to its BoVW vector (``append_color``).
+
 This module only computes and draws. The window, the button and the console
 output live in ``scripts/demo.py``.
 """
@@ -44,7 +48,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
 from .config import EncodingConfig, config_from_dict
-from .encoding import bovw_vectors, words_for_descriptors
+from .encoding import append_color, bovw_vectors, words_for_descriptors
 from .features import DenseSiftParams, compute_dense_sift, grid_positions, make_keypoints
 from .plotting import AXIS, INK, INK_2, SOURCE_COLORS, SOURCE_LABELS
 
@@ -91,9 +95,23 @@ class TrainedModel:
         """'linear SVM', or the kernel of the optional chi-square models."""
         return "linear SVM" if self.kernel == "linear" else f"SVM ({self.kernel} kernel)"
 
+    def upgrades(self) -> list[str]:
+        """What this model adds to the plain BoVW of the brief; empty for the main model."""
+        plain = DenseSiftParams()
+        out = []
+        if (self.params.step, tuple(self.params.patch_sizes)) != (plain.step, plain.patch_sizes):
+            out.append(f"SIFT every {self.params.step} px at {sizes_text(self.params.patch_sizes)}")
+        if self.encoding.pyramid_levels > 1:
+            n = 2 ** (self.encoding.pyramid_levels - 1)
+            out.append(f"{n}×{n} spatial pyramid")
+        if self.encoding.color_bins:
+            out.append("colour histogram")
+        return out
+
     def describe(self) -> str:
-        """For example 'Unlabelled vocabulary, k = 2,000 words'."""
-        return f"{SOURCE_LABELS.get(self.source, self.source)}, k = {self.k:,} words"
+        """For example 'Unlabelled vocabulary, k = 2,000 words', plus what an improved model adds."""
+        text = f"{SOURCE_LABELS.get(self.source, self.source)}, k = {self.k:,} words"
+        return " + ".join([text, *self.upgrades()])
 
 
 def load_trained_model(path: Path, split: str | None = None) -> TrainedModel:
@@ -137,9 +155,9 @@ def load_trained_model(path: Path, split: str | None = None) -> TrainedModel:
 class LiveResult:
     """Everything computed for a batch of images (row i belongs to image i)."""
 
-    descriptors: np.ndarray  # (n, 121, 128) dense SIFT: one descriptor per patch
-    words: np.ndarray  # (n, 121) nearest visual word of every patch
-    histograms: np.ndarray  # (n, k) BoVW vectors given to the SVM
+    descriptors: np.ndarray  # (n, patches, 128) dense SIFT: one descriptor per patch (121 for the main model)
+    words: np.ndarray  # (n, patches) nearest visual word of every patch
+    histograms: np.ndarray  # (n, d) vectors given to the SVM: BoVW (d = k), + pyramid cells and colour if used
     scores: np.ndarray  # (n, n_classes) SVM decision value of every class
     predicted: np.ndarray  # (n,) predicted class = the class with the highest score
 
@@ -160,10 +178,26 @@ def classify_images(model: TrainedModel, images: np.ndarray) -> LiveResult:
     # Steps 2-3 (L12): nearest visual word for every patch, then the normalised word histogram.
     words = words_for_descriptors(descriptors, model.centers, model.rootsift)
     histograms = bovw_vectors(words, model.k, model.encoding, positions=positions, image_size=size)
+    histograms = append_color(histograms, images, model.encoding)  # improved model only: + colour histogram
     # Step 4 (L11): one-vs-rest SVM, one score per class; predict() picks the highest.
     scores = np.atleast_2d(model.classifier.decision_function(histograms))
     predicted = np.asarray(model.classifier.predict(histograms), dtype=np.int64)
     return LiveResult(descriptors, words, histograms, scores, predicted)
+
+
+def sizes_text(patch_sizes) -> str:
+    """'16 × 16 px', or '4 sizes (12-32 px)' for a multi-scale grid."""
+    sizes = sorted(int(p) for p in patch_sizes)
+    return f"{sizes[0]} × {sizes[0]} px" if len(sizes) == 1 else f"{len(sizes)} sizes ({sizes[0]}–{sizes[-1]} px)"
+
+
+def word_shares(words: np.ndarray, k: int) -> np.ndarray:
+    """Share of an image's patches that fall on each visual word: the histogram the figures draw.
+
+    For the main model this is exactly the SVM's input (L1-normalised counts). An improved model's SVM
+    input starts with this same histogram (scaled) and adds the pyramid cells and the colour histogram.
+    """
+    return np.bincount(words, minlength=k) / max(len(words), 1)
 
 
 def rank_of(scores: np.ndarray, label: int) -> int:
@@ -317,7 +351,7 @@ def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, true_la
     true_labels = np.asarray(true_labels)
     known = true_labels != UNKNOWN
     fig.text(0.03, 0.965, title, fontsize=17, fontweight="bold", color=INK, va="top")
-    fig.text(0.03, 0.912, subtitle, fontsize=11, color=INK_2, va="top")
+    fig.text(0.03, 0.912, subtitle, fontsize=11, color=INK_2, va="top", linespacing=1.5)
     if known.any():  # a score only over the images whose true class is known
         n_correct = int(np.sum(result.predicted[known] == true_labels[known]))
         fig.text(0.97, 0.965, f"{n_correct} of {int(known.sum())} correct", fontsize=17, fontweight="bold",
@@ -327,7 +361,8 @@ def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, true_la
 
     rows, cols = grid_shape(n)
     left, right, wspace = 0.03, 0.97, 0.18
-    top, bottom = 0.84, (0.11 if leave_room_for_controls else 0.04)
+    top = 0.84 - 0.03 * subtitle.count("\n")  # a two-line subtitle (improved model) needs a little more room
+    bottom = 0.11 if leave_room_for_controls else 0.04
     fig_w_pt, fig_h_pt = 72 * fig.get_figwidth(), 72 * fig.get_figheight()
     row_gap_pt = 30.0  # room for the verdict above each image
     text_gap_pt = 70.0 if captions_below else 54.0  # room for the label lines and the histogram title
@@ -372,7 +407,7 @@ def draw_demo_grid(fig: Figure, model: TrainedModel, images: np.ndarray, true_la
         image_axes.append(ax_img)
 
         ax_h = fig.add_subplot(card[1])
-        h = result.histograms[i]
+        h = word_shares(result.words[i], model.k)
         used = np.flatnonzero(h)
         ax_h.vlines(used, 0, h[used], color=bar_color, linewidth=1.1)
         ax_h.set_xlim(-0.5, len(h) - 0.5)
@@ -411,32 +446,42 @@ def draw_under_the_hood(fig: Figure, model: TrainedModel, image: np.ndarray, res
         status, _ = _status(pred == true_label)
         verdict = f"True: {names[true_label]}  ·  Predicted: {names[pred]} ({status})"
     fig.text(0.03, 0.965, f"How the model sees {what}", fontsize=17, fontweight="bold", color=INK, va="top")
-    details = f"{verdict}  ·  {model.describe()}, {model.svm_label}" + (f"  ·  {note}" if note else "")
-    fig.text(0.03, 0.912, details, fontsize=11, color=INK_2, va="top")
+    model_text = f"{model.describe()}, {model.svm_label}"
+    if model.upgrades():  # the longer description of an improved model gets a line of its own
+        details = f"{verdict}" + (f"  ·  {note}" if note else "") + f"\n{model_text}"
+    else:
+        details = f"{verdict}  ·  {model_text}" + (f"  ·  {note}" if note else "")
+    fig.text(0.03, 0.912, details, fontsize=11, color=INK_2, va="top", linespacing=1.5)
+    top_y = 0.83 - 0.03 * details.count("\n")
 
     # 1. The image and its dense grid; the patches of the 3 most frequent words are coloured.
-    ax = fig.add_subplot(fig.add_gridspec(1, 1, left=0.03, right=0.39, top=0.83, bottom=0.17)[0])
+    ax = fig.add_subplot(fig.add_gridspec(1, 1, left=0.03, right=0.39, top=top_y, bottom=0.17)[0])
     ax.imshow(image, interpolation="nearest")
-    ax.scatter(positions[:, 0], positions[:, 1], s=10, c="white", edgecolors=INK, linewidths=0.5, zorder=2)
+    x, y, p = positions[example]
+    sizes = sorted({int(q) for q in positions[:, 2]})
+    grid = positions[positions[:, 2] == p]  # several patch sizes: dots for the example's size only
+    dense = len(grid) > 200
+    ax.scatter(grid[:, 0], grid[:, 1], s=5 if dense else 10, c="white", edgecolors=INK,
+               linewidths=0.4 if dense else 0.5, zorder=2)
     handles = []
     for j, w in enumerate(top):
         sel = words == w
-        ax.scatter(positions[sel, 0], positions[sel, 1], s=75, c=WORD_COLORS[j], edgecolors="white",
-                   linewidths=1.2, zorder=3)
+        ax.scatter(positions[sel, 0], positions[sel, 1], s=40 if dense else 75, c=WORD_COLORS[j],
+                   edgecolors="white", linewidths=1.0 if dense else 1.2, zorder=3)
         handles.append(Line2D([], [], linestyle="none", marker="o", markersize=9, markerfacecolor=WORD_COLORS[j],
-                              markeredgecolor="white", label=f"word {w}: {counts[w]} of {len(words)} patches"))
-    x, y, p = positions[example]
+                              markeredgecolor="white", label=f"word {w}: {counts[w]} of {len(words):,} patches"))
     ax.add_patch(Rectangle((x - p / 2 - 0.5, y - p / 2 - 0.5), p, p, fill=False, edgecolor=WORD_COLORS[0],
                            linewidth=2.5, zorder=4))
     ax.set_xticks([])
     ax.set_yticks([])
-    ax.set_title(f"1  Dense SIFT grid (L5): {len(words)} patches, {int(p)} × {int(p)} px", loc="left",
-                 fontsize=11.5, color=INK, pad=8)
+    grid_title = (f"1  Dense SIFT grid (L5): {len(words)} patches, {int(p)} × {int(p)} px" if len(sizes) == 1
+                  else f"1  Dense SIFT (L5): {len(words):,} patches, {len(sizes)} sizes; dots = {int(p)} px")
+    ax.set_title(grid_title, loc="left", fontsize=11.5, color=INK, pad=8)
     ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.0, -0.01), frameon=False, fontsize=10,
               title="Most frequent visual words here (square = the patch on the right)", title_fontsize=9.5,
               labelcolor=INK, alignment="left")
 
-    right = fig.add_gridspec(3, 2, left=0.47, right=0.98, top=0.83, bottom=0.11, width_ratios=[1, 3.4],
+    right = fig.add_gridspec(3, 2, left=0.47, right=0.98, top=top_y, bottom=0.11, width_ratios=[1, 3.4],
                              hspace=0.95, wspace=0.12)
 
     # 2. One patch and its SIFT descriptor: 4 x 4 cells x 8 gradient directions = 128 numbers.
@@ -471,7 +516,7 @@ def draw_under_the_hood(fig: Figure, model: TrainedModel, image: np.ndarray, res
 
     # 3. The BoVW histogram: the vector given to the SVM.
     ax_h = fig.add_subplot(right[1, :])
-    h = result.histograms[row]
+    h = word_shares(words, model.k)  # the main model's SVM input; an improved model's input starts with it
     used = np.flatnonzero(h)
     ax_h.vlines(used, 0, h[used], color=REST_GRAY, linewidth=1.2)
     for j, w in enumerate(top):
@@ -484,12 +529,19 @@ def draw_under_the_hood(fig: Figure, model: TrainedModel, image: np.ndarray, res
     ax_h.set_ylim(0, float(h.max()) * 1.6 if h.max() > 0 else 1.0)  # the top band stays free for the key
     _plain_axes(ax_h, keep_left=True)
     ax_h.tick_params(labelsize=8.5, colors=INK_2, length=3)
-    plain_l1 = (model.encoding.normalization == "l1" and not model.encoding.hellinger
-                and model.encoding.pyramid_levels == 1)
-    ax_h.set_ylabel("share of patches" if plain_l1 else "value", fontsize=9, color=INK_2)
-    ax_h.set_xlabel(f"visual word (0 to {model.k - 1:,})", fontsize=9, color=INK_2)
-    ax_h.set_title("3  Nearest visual word for every patch (L12) → histogram = the SVM's input", loc="left",
-                   fontsize=11.5, color=INK, pad=8)
+    ax_h.set_ylabel("share of patches", fontsize=9, color=INK_2)
+    enc = model.encoding
+    regions = sum(4**level for level in range(1, enc.pyramid_levels))  # 4 quarters (+ 16 cells at 3 levels)
+    more = ([f"the same histogram for each of {regions} image regions"] if regions else []) + (
+        ["the colour histogram"] if enc.color_bins else [])
+    xlabel = f"visual word (0 to {model.k - 1:,})"
+    if more:  # the SVM of an improved model sees more than this histogram
+        xlabel += f".  The SVM also gets {' and '.join(more)}."
+    ax_h.set_xlabel(xlabel, fontsize=9, color=INK_2)
+    plain = enc.normalization == "l1" and not enc.hellinger and not more  # the drawn histogram IS the SVM input
+    histogram_title = ("3  Nearest visual word for every patch (L12) → histogram = the SVM's input" if plain
+                       else "3  Nearest visual word for every patch (L12) → word histogram")
+    ax_h.set_title(histogram_title, loc="left", fontsize=11.5, color=INK, pad=8)
     ax_h.text(1.0, 1.0, f"{len(np.unique(words))} of {model.k:,} words used", transform=ax_h.transAxes,
               ha="right", va="top", fontsize=9, color=INK_2)
 
