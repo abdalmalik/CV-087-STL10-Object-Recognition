@@ -19,7 +19,7 @@ Examples:
     python scripts/demo.py --n 5 --seed 7           # 5 images; the same seed always draws the same images
     python scripts/demo.py --vocab-source labeled   # the model with the labelled vocabulary instead
     python scripts/demo.py --indices 4 130 7999     # chosen test images (0-based test-set indices)
-    python scripts/demo.py --explain 130            # "why this class?" and "how it works" for one test image
+    python scripts/demo.py --explain 6203           # "why this class?" and "how it works" for one test image
     python scripts/demo.py --images cat_1.jpg pics  # your own pictures: image files, or folders of them
     python scripts/demo.py --no-window              # save PNGs to results/demo/ instead of opening a window
 

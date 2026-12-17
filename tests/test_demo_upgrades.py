@@ -112,7 +112,11 @@ def test_cards_and_detail_views_draw(v2, tmp_path):
         fig.savefig(tmp_path / "why.png")
     fig = Figure(figsize=DEMO_FIGSIZE)
     draw_under_the_hood(fig, model, images[1], result, 1, what="test image #17", true_label=int(test_labels[17]))
-    assert any("strongest vote per word" in ax.get_title(loc="left") for ax in fig.axes)
+    titles = [ax.get_title(loc="left") for ax in fig.axes]
+    assert any(t.startswith("3  Nearest visual word for every patch") for t in titles)  # the classic histogram
+    assert any("as a probability" in t for t in titles)  # a calibrated model's scores as probabilities
+    captions = " ".join(ax.get_xlabel() for ax in fig.axes)  # what the SVM gets instead of the histogram
+    assert f"votes for its {model.encoding.soft_neighbors} nearest words" in captions and "strongest vote" in captions
     fig.savefig(tmp_path / "how.png")
 
 

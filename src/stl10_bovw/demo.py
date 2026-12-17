@@ -646,13 +646,13 @@ def draw_under_the_hood(fig: Figure, model: TrainedModel, image: np.ndarray, res
     ax_d.set_title(f"→ its SIFT descriptor; nearest visual word: word {top[0]}", loc="left", fontsize=11.5,
                    color=INK, pad=8)
 
-    # 3. The BoVW histogram: the vector given to the SVM.
+    # 3. The BoVW histogram (L12): the share of patches whose nearest visual word is each word. It is the main
+    # model's SVM input. With soft votes or max pooling the SVM gets a variant of it, which the caption names:
+    # drawn as such, those votes cover most words and hide the idea of the histogram.
     ax_h = fig.add_subplot(right[1, :])
     enc = model.encoding
     pooled = enc.assignment == "soft" or enc.pooling == "max"
-    # Plain votes: the share of patches per word (the main model's SVM input). Soft / max-pooled votes: the
-    # whole-image block of the SVM's actual input, every word's pooled vote.
-    h = np.asarray(result.histograms[row][:model.k], dtype=np.float64) if pooled else word_shares(words, model.k)
+    h = word_shares(words, model.k)
     used = np.flatnonzero(h)
     ax_h.vlines(used, 0, h[used], color=REST_GRAY, linewidth=1.2)
     for j, w in enumerate(top):
@@ -665,46 +665,56 @@ def draw_under_the_hood(fig: Figure, model: TrainedModel, image: np.ndarray, res
     ax_h.set_ylim(0, float(h.max()) * 1.6 if h.max() > 0 else 1.0)  # the top band stays free for the key
     _plain_axes(ax_h, keep_left=True)
     ax_h.tick_params(labelsize=8.5, colors=INK_2, length=3)
-    ax_h.set_ylabel("word value" if pooled else "share of patches", fontsize=9, color=INK_2)
+    ax_h.set_ylabel("share of patches", fontsize=9, color=INK_2)
     regions = sum(4**level for level in range(1, enc.pyramid_levels))  # 4 quarters (+ 16 cells at 3 levels)
-    more = ([f"the same {'' if pooled else 'histogram '}for each of {regions} image regions"] if regions else []) + (
-        ["the colour histogram"] if enc.color_bins else [])
     xlabel = f"visual word (0 to {model.k - 1:,})"
-    if more:  # the SVM of an improved model sees more than this histogram
-        xlabel += f".  The SVM also gets {' and '.join(more)}."
-    ax_h.set_xlabel(xlabel, fontsize=9, color=INK_2)
-    plain = enc.normalization == "l1" and not enc.hellinger and not more and not pooled  # drawn = the SVM input
-    if pooled:
-        votes = f"{enc.soft_neighbors} nearest words per patch" if enc.assignment == "soft" else "nearest word"
-        histogram_title = (f"3  Votes for visual words ({votes}, L12) → "
-                           + ("strongest vote per word" if enc.pooling == "max" else "word histogram"))
-    elif plain:
-        histogram_title = "3  Nearest visual word for every patch (L12) → histogram = the SVM's input"
+    if pooled:  # the SVM gets soft / max-pooled votes instead of this histogram
+        vote = (f"each patch votes for its {enc.soft_neighbors} nearest words" if enc.assignment == "soft"
+                else "each patch votes for its nearest word")
+        pool = "each word keeps its strongest vote" if enc.pooling == "max" else "the votes are added up"
+        rest = ([f"the same for each of {regions} image regions"] if regions else []) + (
+            ["plus the colour histogram"] if enc.color_bins else [])
+        xlabel += f".  For the SVM, {vote}, and\n{pool}" + ("; " + ", ".join(rest) if rest else "") + "."
     else:
-        histogram_title = "3  Nearest visual word for every patch (L12) → word histogram"
+        more = ([f"the same histogram for each of {regions} image regions"] if regions else []) + (
+            ["the colour histogram"] if enc.color_bins else [])
+        if more:  # the SVM of an improved model sees more than this histogram
+            xlabel += f".  The SVM also gets {' and '.join(more)}."
+    ax_h.set_xlabel(xlabel, fontsize=9, color=INK_2)
+    plain = (enc.normalization == "l1" and not enc.hellinger and not pooled and not regions
+             and not enc.color_bins)  # the drawn histogram is exactly the SVM's input
+    histogram_title = ("3  Nearest visual word for every patch (L12) → histogram = the SVM's input" if plain
+                       else "3  Nearest visual word for every patch (L12) → word histogram")
     ax_h.set_title(histogram_title, loc="left", fontsize=11.5, color=INK, pad=8)
-    used_text = (f"{int(np.count_nonzero(h))} of {model.k:,} words have a vote" if pooled
-                 else f"{len(np.unique(words))} of {model.k:,} words used")
-    ax_h.text(1.0, 1.0, used_text, transform=ax_h.transAxes, ha="right", va="top", fontsize=9, color=INK_2)
+    ax_h.text(1.0, 1.0, f"{len(np.unique(words))} of {model.k:,} words used", transform=ax_h.transAxes,
+              ha="right", va="top", fontsize=9, color=INK_2)
 
-    # 4. The SVM: one score per class (one-vs-rest); the highest score wins.
+    # 4. The SVM: one score per class (one-vs-rest); the highest score wins. A calibrated model shows its
+    # scores as probabilities (softmax at its temperature, same order), so the winner stands out.
     ax_s = fig.add_subplot(right[2, :])
-    s = result.scores[row]
+    probs = result.probabilities[row] if result.probabilities is not None else None
+    s = probs if probs is not None else result.scores[row]
     ax_s.bar(np.arange(len(s)), s, width=0.7, color=[INK if c == pred else "#c2c2c2" for c in range(len(s))],
              zorder=2)
     ax_s.axhline(0, color=AXIS, linewidth=0.8, zorder=1)
-    ax_s.annotate("predicted", (pred, max(float(s[pred]), 0.0)), xytext=(0, 3), textcoords="offset points",
+    ax_s.annotate("predicted" if probs is None else f"predicted: {percent(float(s[pred]))}",
+                  (pred, max(float(s[pred]), 0.0)), xytext=(0, 3), textcoords="offset points",
                   ha="center", va="bottom", fontsize=9, color=INK)
-    lo, hi = float(min(s.min(), 0.0)), float(max(s.max(), 0.0))
-    ax_s.set_ylim(lo - 0.05 * (hi - lo), hi + 0.3 * (hi - lo) + 1e-9)
+    if probs is None:
+        lo, hi = float(min(s.min(), 0.0)), float(max(s.max(), 0.0))
+        ax_s.set_ylim(lo - 0.05 * (hi - lo), hi + 0.3 * (hi - lo) + 1e-9)
+    else:
+        ax_s.set_ylim(0, 1.3)
+        ax_s.set_yticks([0, 0.5, 1], ["0", "50%", "100%"])
     labels = [f"{name}\n(true)" if c == true_label else name for c, name in enumerate(names)]
     ax_s.set_xticks(np.arange(len(s)), labels, fontsize=9, color=INK)
     _plain_axes(ax_s, keep_left=True)
     ax_s.tick_params(axis="y", labelsize=8.5, colors=INK_2, length=3)
     ax_s.tick_params(axis="x", length=0)
-    ax_s.set_ylabel("SVM score", fontsize=9, color=INK_2)
-    ax_s.set_title(f"4  {model.svm_label[0].upper()}{model.svm_label[1:]} (L11): one score per class, "
-                   f"the highest wins → {names[pred]}", loc="left", fontsize=11.5, color=INK, pad=8)
+    ax_s.set_ylabel("SVM score" if probs is None else "probability", fontsize=9, color=INK_2)
+    svm = f"{model.svm_label[0].upper()}{model.svm_label[1:]}"
+    ax_s.set_title(f"4  {svm} (L11): one score per class" + ("" if probs is None else ", as a probability")
+                   + f"; the highest wins → {names[pred]}", loc="left", fontsize=11.5, color=INK, pad=8)
 
 
 # --------------------------------------------------------------------------- #
@@ -817,7 +827,9 @@ def draw_why(fig: Figure, model: TrainedModel, image: np.ndarray, result: LiveRe
 
     # 1-2. Evidence maps: every patch's share of the score, spread over its pixels (exact, see explain.py).
     maps = [evidence_map(ev.patch, positions, size) for ev in why.evidence]
-    vmax = max(float(np.abs(m).max()) for m in maps) or 1.0
+    # One colour scale for both maps, set by the 99th percentile of |evidence|: a few extreme pixels would
+    # otherwise wash out the rest (stronger pixels show the full colour).
+    vmax = float(np.percentile(np.abs(np.stack(maps)), 99)) or max(float(np.abs(m).max()) for m in maps) or 1.0
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY).astype(np.float64)
     base = 0.3 + 0.7 * gray / 255.0  # a light gray copy, so the colours stand out
     for j, (ev, emap) in enumerate(zip(why.evidence, maps)):

@@ -307,9 +307,10 @@ SVM):
 **Press H** (or the button) for **how the model sees the image**, and **W** to go back:
 * the dense SIFT grid (L5);
 * one patch and its 128-number descriptor;
-* the BoVW vector that is the SVM's input (L12): the word histogram, or for v2 each word's strongest vote. The
-  improved models' SVM also gets the same for each quarter of the image, and the colour histogram;
-* the ten SVM scores, of which the highest wins (L11).
+* the BoVW histogram (L12): for each visual word, the share of patches that have it as their nearest word. The
+  improved models' SVM also gets the same for each quarter of the image, and the colour histogram. For v2 the
+  caption says what changes: each patch votes for its 5 nearest words, and each word keeps its strongest vote;
+* the ten SVM scores, of which the highest wins (L11); for v2 as probabilities.
 
 **Press N** (or the button) for new random images, and **Q** to close a window.
 
@@ -340,7 +341,7 @@ SIFT, nearest visual words, BoVW histogram, and the same saved SVM. Click a card
 | `--seed 7` | the same images every time. Each draw prints its seed, so any draw can be repeated. |
 | `--indices 4 130 7999` | chosen test images (0-based test-set indices) |
 | `--images cat_1.jpg D:\photos` | your own pictures instead of test images: files, or folders of pictures. With `--no-window` it also saves every picture's "under the hood" view. |
-| `--explain 130` | only test image 130's explanation; with `--no-window`, both views are saved as PNGs (`why_...` and `under_the_hood_...`) |
+| `--explain 6203` | only test image 6203's explanation (the README's figures); with `--no-window`, both views are saved as PNGs (`why_...` and `under_the_hood_...`) |
 | `--vocab-source labeled` | the model with the labelled vocabulary. With the same `--seed` it sees the same images. |
 | `--main` | the brief's main model, even when the improved model is trained |
 | `--k 500`, `--protocol folds --split fold3` | another saved model of the main method (default: unlabelled vocabulary, k = 2000, full protocol) |

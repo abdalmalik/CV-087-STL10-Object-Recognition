@@ -285,26 +285,26 @@ likely classes (probabilities for v2, SVM scores for the other models).
   words that spoke most for the class, each next to training patches of the same word. The split is exact, because
   a linear SVM's score is a sum over visual words.
 * **H** (or the button) switches to **how** the model sees the image: the dense SIFT grid, one patch and its
-  descriptor, the word votes and the ten SVM scores. **W** switches back.
+  descriptor, the word histogram and the ten class scores. **W** switches back.
 * **N** draws new images.
 * **U** opens your own pictures: JPG, PNG, BMP, WebP, TIFF or GIF. To get ✓ or ✗, put the class in the file name,
   for example `cat_1.jpg`.
 * **Q** closes the window.
 
 <p align="center">
-  <img src="docs/images/demo_why.png" width="920"
-       alt="Why view of a horse test image: red evidence on the horses' bodies and legs for horse, mostly blue evidence for cat, horse at 89% probability, and the five visual words that spoke most for horse with matching training patches">
+  <img src="docs/images/demo_under_the_hood.png" width="920"
+       alt="How the model sees test image 6203, a horse: the dense SIFT grid, one patch and its 128-number descriptor, the visual-word histogram with its three most frequent words, and the ten class probabilities, with horse at 78%">
 </p>
 
 <p align="center">
-  <img src="docs/images/demo_under_the_hood.png" width="920"
-       alt="Under-the-hood view of the same horse test image: the dense SIFT grid, one patch and its 128-number descriptor, the visual-word votes and the ten SVM scores, with horse highest">
+  <img src="docs/images/demo_why.png" width="920"
+       alt="Why the model says horse for the same test image: red evidence on the horse's legs for horse, mostly blue evidence for monkey, horse at 78% probability, and the five visual words that spoke most for horse with matching training patches">
 </p>
 
 Useful options:
 * `--seed 7` repeats a draw;
 * `--images D:\photos` classifies a folder of your own pictures;
-* `--explain 130` shows only test image 130's explanation;
+* `--explain 6203` shows only test image 6203's two views, the ones above;
 * `--no-window --save` writes PNGs to `results/demo/` instead of opening a window.
 
 All options are listed in [the run guide](docs/GUIDE.md#12-live-classroom-demo-step-7).
