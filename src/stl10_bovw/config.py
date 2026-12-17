@@ -33,6 +33,8 @@ VOCAB_SOURCES = ("unlabeled", "labeled")
 NORMALIZATIONS = ("l1", "l2", "none")
 KERNELS = ("linear", "chi2", "chi2_approx")
 BASELINE_FEATURES = ("tiny_image", "color_hist")
+ASSIGNMENTS = ("hard", "soft")
+POOLINGS = ("sum", "max")
 
 
 class ConfigError(ValueError):
@@ -94,12 +96,22 @@ class EncodingConfig:
     # SIFT only sees the grayscale image (L5), so colour (grass, sky, fur) is otherwise lost.
     color_bins: int = 0
     batch_images: int = 1000  # images per encoding batch (memory control)
+    # hard = each patch votes for its nearest word (L12, the brief). soft = it splits its vote over its
+    # soft_neighbors nearest words, weight exp(-soft_beta * (d_j^2 - d_1^2) / s) (see encoding.py).
+    assignment: str = "hard"
+    soft_neighbors: int = 5
+    soft_beta: float = 10.0
+    pooling: str = "sum"  # sum = histogram of votes (the brief) | max = strongest vote per word and region
 
 
 @dataclass
 class ClassifierConfig:
     kernel: str = "linear"  # linear | chi2 (exact, precomputed) | chi2_approx
     standardize: bool = True  # StandardScaler inside the pipeline (linear only)
+    # Subtract each feature's mean before scaling (true, as before). false = only divide by the standard
+    # deviation: BoVW vectors stay sparse (most words are absent from an image), so each SVM fit needs
+    # several times less memory and time; measured CV accuracy was the same or better.
+    center: bool = True
     c_grid: list[float] = field(default_factory=lambda: [0.000001, 0.00001, 0.0001, 0.001, 0.01])  # linear
     # chi2 kernels work on the raw (L1) histograms, not standardised ones, so C lives on another scale
     c_grid_chi2: list[float] = field(default_factory=lambda: [0.001, 0.01, 0.1, 1.0, 10.0])
@@ -107,11 +119,22 @@ class ClassifierConfig:
     # Parallel SVM fits; None = the global n_jobs. Each fit holds its own copies of the features (about
     # 1 GB at 10,000 features and 4,000 images), so large feature vectors need fewer of them.
     n_jobs: int | None = None
+    # Confidence scores: fit one softmax "temperature" T on the cross-validated SVM scores of the training
+    # images (never the test images), so that softmax(scores / T) are calibrated class probabilities.
+    calibrate: bool = False
 
     def grid_for_kernel(self) -> list[float]:
         """The C values searched for the configured kernel."""
         return self.c_grid if self.kernel == "linear" else self.c_grid_chi2
     max_iter: int = 5000
+
+
+@dataclass
+class AugmentationConfig:
+    """Mirror images, computed from the cached descriptors (``features.mirror_descriptors``): no new SIFT."""
+
+    mirror_train: bool = False  # also train on the left-right mirror image of every training image
+    mirror_test: bool = False  # score = mean of the SVM scores of the image and of its mirror image
 
 
 @dataclass
@@ -133,6 +156,7 @@ class Config:
     vocabulary: VocabularyConfig = field(default_factory=VocabularyConfig)
     encoding: EncodingConfig = field(default_factory=EncodingConfig)
     classifier: ClassifierConfig = field(default_factory=ClassifierConfig)
+    augmentation: AugmentationConfig = field(default_factory=AugmentationConfig)
     baseline: BaselineConfig = field(default_factory=BaselineConfig)
 
     # ------------------------------------------------------------------ paths
@@ -200,7 +224,15 @@ class Config:
         check(e.pyramid_levels in (1, 2, 3), "encoding.pyramid_levels must be 1, 2 or 3")
         check(e.batch_images > 0, "encoding.batch_images must be > 0")
         check(e.color_bins == 0 or 2 <= e.color_bins <= 16, "encoding.color_bins must be 0 (off) or 2..16")
+        check(e.assignment in ASSIGNMENTS, f"encoding.assignment must be one of {ASSIGNMENTS}")
+        check(e.soft_neighbors >= 1, "encoding.soft_neighbors must be >= 1")
+        check(e.soft_beta > 0, "encoding.soft_beta must be > 0")
+        check(e.pooling in POOLINGS, f"encoding.pooling must be one of {POOLINGS}")
         c = self.classifier
+        a = self.augmentation
+        if a.mirror_train or a.mirror_test or c.calibrate:
+            check(c.kernel != "chi2", "augmentation.mirror_* and classifier.calibrate need the linear or "
+                                      "chi2_approx kernel (the exact chi2 kernel keeps its own CV search)")
         check(c.kernel in KERNELS, f"classifier.kernel must be one of {KERNELS}")
         check(len(c.c_grid) > 0 and all(x > 0 for x in c.c_grid), "classifier.c_grid must hold values > 0")
         check(len(c.c_grid_chi2) > 0 and all(x > 0 for x in c.c_grid_chi2),

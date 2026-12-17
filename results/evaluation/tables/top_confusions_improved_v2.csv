@@ -1,0 +1,7 @@
+true,predicted,images,share_of_true_class
+dog,horse,130,0.1625
+dog,monkey,96,0.12
+dog,cat,95,0.11875
+bird,monkey,94,0.1175
+cat,deer,86,0.1075
+deer,horse,82,0.1025

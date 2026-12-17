@@ -166,6 +166,39 @@ def _extract_batch(source: ImageSource, indices: np.ndarray, params: DenseSiftPa
     return out
 
 
+# --------------------------------------------------------------------------- #
+# Mirror images for free: a fixed permutation of the 128 SIFT values
+# --------------------------------------------------------------------------- #
+def _mirror_permutation() -> np.ndarray:
+    """Index array p such that ``desc[..., p]`` is the SIFT descriptor of the left-right mirrored patch.
+
+    A SIFT descriptor (L5) is 4 x 4 cells x 8 gradient-orientation bins, stored cell row by cell row
+    (OpenCV: value ``(row * 4 + col) * 8 + bin``, bin b centred on 45 * b degrees). Mirroring a patch
+    left-right moves cell column ``col`` to ``3 - col`` and turns a gradient direction theta into
+    180 - theta, i.e. bin b into bin (4 - b) mod 8. The interpolation between neighbouring cells and bins
+    is symmetric, and the final normalisation does not depend on the order of the values, so the mirrored
+    patch's descriptor is exactly this rearrangement. ``tests/test_features.py`` checks it against OpenCV
+    run on mirrored images (99.99% of values identical, the rest off by one).
+    """
+    row, col, b = np.meshgrid(np.arange(4), np.arange(4), np.arange(8), indexing="ij")
+    return ((row * 4 + (3 - col)) * 8 + (4 - b) % 8).ravel()
+
+
+MIRROR_PERMUTATION = _mirror_permutation()
+
+
+def mirror_descriptors(desc: np.ndarray) -> np.ndarray:
+    """Descriptors of the mirror image: same patches seen in a mirror, no SIFT recomputed (any leading shape)."""
+    return desc[..., MIRROR_PERMUTATION]
+
+
+def mirror_positions(positions: np.ndarray, image_size: int) -> np.ndarray:
+    """Where each patch lies in the mirror image: x -> (image_size - 1) - x (pixel centres are 0..95)."""
+    out = np.array(positions, dtype=np.float32, copy=True)
+    out[:, 0] = (image_size - 1) - out[:, 0]
+    return out
+
+
 def rootsift(desc: np.ndarray, eps: float = 1e-12) -> np.ndarray:
     """RootSIFT: L1-normalise then square-root (Arandjelovic & Zisserman 2012).
 
@@ -222,6 +255,27 @@ class DescriptorStore:
             arr = np.load(self.chunk_paths[c], mmap_mode="r")
             out[mask] = arr[within[mask]]
             del arr  # release the file handle (Windows keeps open files locked)
+        return out
+
+    def get_patches(self, rows: np.ndarray, patches: np.ndarray) -> np.ndarray:
+        """Only some patches of some images: ``patches[i]`` of image ``rows[i]`` -> (len(rows), q, 128).
+
+        The chunk files are memory-mapped, so only the disk pages holding those descriptors are read.
+        Vocabulary building takes 5 of the 1,575 patches of each image; reading whole images would
+        read 300 times more data than it uses.
+        """
+        rows = np.asarray(rows, dtype=np.int64)
+        patches = np.asarray(patches, dtype=np.int64)
+        if rows.size and (rows.min() < 0 or rows.max() >= self.n_images):
+            raise IndexError("row index outside the descriptor store")
+        out = np.empty((len(rows), patches.shape[1], DESCRIPTOR_DIM), dtype=self.dtype)
+        chunk_ids = rows // self.chunk_size
+        within = rows % self.chunk_size
+        for c in np.unique(chunk_ids):
+            mask = chunk_ids == c
+            arr = np.load(self.chunk_paths[c], mmap_mode="r")
+            out[mask] = arr[within[mask][:, None], patches[mask]]
+            del arr
         return out
 
 

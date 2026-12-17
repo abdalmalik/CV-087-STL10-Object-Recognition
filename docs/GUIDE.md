@@ -80,13 +80,13 @@ python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-Check the installation (all 73 tests use small synthetic images, so no download is needed):
+Check the installation (all 116 tests use small synthetic images, so no download is needed):
 
 ```powershell
 python -m pytest -q
 ```
 
-Expected: `73 passed` in under a minute (28 s on this project's laptop).
+Expected: `116 passed` in about a minute (58 s on this project's laptop).
 
 ## 5. Download and verify the dataset (optionally outside OneDrive)
 
@@ -259,6 +259,8 @@ predictions file; the script names them, and they need to be re-run first.
 | Confusion matrix of each run (figure, raw CSV, row-normalised CSV) | `results/figures/confusion_matrix_<run>.png`, `results/tables/confusion_matrix_<run>*.csv` |
 | All metrics + full config + library versions + timestamp | `results/metrics/<run>.json` |
 | Predicted class of every test image (one column per split) | `results/predictions/<run>.csv` |
+| SVM score (and probability, if calibrated) of every class for every test image; runs made since the evaluation report was added | `<results_dir>/scores/<run>.csv` |
+| Evaluation report: all models recomputed and compared (section 13) | `results/evaluation/report.html`, `results/evaluation/tables/`, `results/evaluation/figures/` |
 | McNemar's test, labelled vs unlabelled at every k | `results/tables/mcnemar_labeled_vs_unlabeled.csv` |
 | Official 10-fold protocol: same files with `folds` in the name | e.g. `results/figures/accuracy_vs_k_folds_linear.png`, `results/tables/mcnemar_labeled_vs_unlabeled_folds_linear.csv` (+ `_summary.csv`) |
 | Baseline results | `results/tables/baseline_results.csv`, `results/metrics/default_baseline_*.json` |
@@ -266,17 +268,17 @@ predictions file; the script names them, and they need to be re-run first.
 | Logs (git-ignored) | `results/logs/` |
 
 Run names look like `default_unlabeled_k500_full_linear` (experiment, source, k, protocol, kernel).
-Smoke-test outputs live under `results/quick/` and the improved model's under `results/improved/`, with the
-same layout.
+Smoke-test outputs live under `results/quick/`, and the improved models' under `results/improved/` (v1) and
+`results/improved_v2/` (v2), with the same layout.
 
 ## 12. Live classroom demo (Step 7)
 
 Nothing is trained in class. The demo loads a saved model and classifies random **test** images, which were never
 used to build the vocabulary or to train the SVM. It needs the saved model and the two test files (`test_X.bin`,
 `test_y.bin`), not the 2.8 GB unlabelled file.
-* **Which model:** the improved model (see [Improved model](RESULTS.md#improved-model-an-extension-beyond-the-brief)) once
-  `python scripts/train.py --config configs/improved.yaml` has saved it. Otherwise the brief's main model from
-  steps 9–10 (unlabelled vocabulary, k = 2000).
+* **Which model:** the newest trained improved model (section 13): v2 once
+  `python scripts/train.py --config configs/improved_v2.yaml` has saved it, else v1
+  (`configs/improved.yaml`). Otherwise the brief's main model from steps 9–10 (unlabelled vocabulary, k = 2000).
 * `--main` always picks the main model, and so does any of `--vocab-source`, `--k` or `--protocol`.
 * The console's first lines say which model is running.
 
@@ -289,11 +291,24 @@ python scripts/demo.py
 ```
 
 A window opens with 8 random test images. Each one shows the verdict (✓ Correct or ✗ Misclassified), the true and
-predicted class, and the image's BoVW histogram. **Click an image** to see how the model sees it:
+predicted class, and the three most likely classes: probabilities for improved model v2, SVM scores for the other
+models.
+
+**Click an image** to see **why the model chose its class** (improved model v2, and any other model with a linear
+SVM):
+* two evidence maps: where in the image the patches raised (red) or lowered (blue) the score of the predicted class,
+  and of the true class (or the second best, if the prediction is right). Under each map, the score is split into
+  patches, colour and bias. The split is exact: a linear SVM's score is a sum over visual words, and each word's
+  value comes from the patches that voted for it;
+* all class probabilities (or SVM scores);
+* the 5 visual words that spoke most for the class: where each one is in this image (framed), next to patches of
+  1,000 training images that are closest to the same word (L12).
+
+**Press H** (or the button) for **how the model sees the image**, and **W** to go back:
 * the dense SIFT grid (L5);
 * one patch and its 128-number descriptor;
-* the BoVW histogram that is the SVM's input (L12). The improved model's SVM also gets the same histogram for each
-  quarter of the image, and the colour histogram;
+* the BoVW vector that is the SVM's input (L12): the word histogram, or for v2 each word's strongest vote. The
+  improved models' SVM also gets the same for each quarter of the image, and the colour histogram;
 * the ten SVM scores, of which the highest wins (L11).
 
 **Press N** (or the button) for new random images, and **Q** to close a window.
@@ -325,7 +340,7 @@ SIFT, nearest visual words, BoVW histogram, and the same saved SVM. Click a card
 | `--seed 7` | the same images every time. Each draw prints its seed, so any draw can be repeated. |
 | `--indices 4 130 7999` | chosen test images (0-based test-set indices) |
 | `--images cat_1.jpg D:\photos` | your own pictures instead of test images: files, or folders of pictures. With `--no-window` it also saves every picture's "under the hood" view. |
-| `--explain 130` | only the "under the hood" view of test image 130 |
+| `--explain 130` | only test image 130's explanation; with `--no-window`, both views are saved as PNGs (`why_...` and `under_the_hood_...`) |
 | `--vocab-source labeled` | the model with the labelled vocabulary. With the same `--seed` it sees the same images. |
 | `--main` | the brief's main model, even when the improved model is trained |
 | `--k 500`, `--protocol folds --split fold3` | another saved model of the main method (default: unlabelled vocabulary, k = 2000, full protocol) |
@@ -333,17 +348,53 @@ SIFT, nearest visual words, BoVW histogram, and the same saved SVM. Click a card
 
 * **Measured:**
   * 2.7 s from the command to the figure, mostly Python imports.
-  * About 0.25 s for each new draw: classifying 8 images takes about 10 ms, and drawing takes the rest.
-  * About 0.05 s to read, shrink and classify one of your own pictures, even a 12-megapixel JPEG.
+  * About 0.25 s for each new draw: classifying 8 images takes about 10 ms with the main model and 140 ms with
+    improved model v2, and drawing takes the rest.
+  * About 0.05 s to read, shrink and classify one of your own pictures with the main model, even a
+    12-megapixel JPEG; v2 needs about 0.05 s for the classification alone.
+  * About 0.1 s to compute and draw the "why" view.
 * **Proof that it is the real model:**
   * For every draw, the console prints the true class, the predicted class and the three highest SVM scores.
   * It compares every live prediction with the one the evaluation run saved, for example "Same prediction as the
     saved evaluation for 8 of 8 images".
   * Classifying all 8,000 test images this way gave 44.62% (unlabelled vocabulary) and 44.70% (labelled). Both
-    match the saved predictions for all 8,000 images.
+    match the saved predictions for all 8,000 images. The unit tests check the same for a v2-style model, including
+    its mirror images and probabilities.
 * **Explaining a mistake:** for a wrong prediction the table says where the true class ranked, for example "true
-  class ranked 2nd". The "under the hood" view shows all ten scores.
+  class ranked 2nd". The "why" view puts the evidence for the predicted class next to the evidence for the true
+  class.
 * **No saved model yet?** The script prints the `train.py` command that makes one, and lists the models it can use.
+
+## 13. Improved models and the evaluation report (extensions)
+
+Two improved models go beyond the brief (see [docs/RESULTS.md](RESULTS.md#improved-model-an-extension-beyond-the-brief)).
+They use the same unlabelled vocabulary recipe and a linear SVM, with denser multi-scale SIFT, so their feature cache
+takes 6.2 GB under `<data_dir>\cache`. v2 reuses v1's cache and vocabulary.
+
+```powershell
+python scripts/train.py --config configs/improved.yaml      # v1: 61.2%, 3 min
+python scripts/train.py --config configs/improved_v2.yaml   # v2: 68.3%, 12 min (11 min 33 s here)
+```
+
+* **v2's outputs** go to `results/improved_v2/`. It also saves every test image's class scores and probabilities
+  (`scores/`), and the training patches of each visual word inside its model file, for the demo's "why" view.
+* **Memory:** v2's SVM fits run 3 at a time (`classifier.n_jobs`), on sparse vectors. Peak RAM of the main process
+  was 2.5 GB.
+
+Then compare every model that has been trained:
+
+```powershell
+python scripts/evaluate_models.py
+```
+
+* **What it does:** it reads each run's saved per-image predictions (and scores, if saved), recomputes every metric,
+  and checks it against the accuracy the run recorded. It takes a few seconds, and needs neither the dataset nor the
+  saved models, so it also works on a fresh clone.
+* **Models compared:** the raw-pixel baseline, the main model (unlabelled vocabulary, k = 2000), v1 and v2. Models
+  not trained yet are skipped.
+* **Output:** `results/evaluation/report.html`, one self-contained page to open in a browser, with tables (CSV) and
+  figures next to it. The console prints the summary and McNemar's tests.
+* **Exit code:** 0 when every recomputed accuracy equals the recorded one, 2 otherwise.
 
 ## Making a run lighter (slow laptop or little RAM)
 

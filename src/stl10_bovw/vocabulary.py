@@ -88,9 +88,9 @@ def sample_descriptors(store: DescriptorStore, image_rows: np.ndarray, n_descrip
     parts = []
     for start in range(0, len(image_rows), batch_images):
         rows = image_rows[start:start + batch_images]
-        desc = store.get(rows)  # (b, n_kp, 128)
         pick = np.argsort(rng.random((len(rows), store.n_keypoints)), axis=1)[:, :per]
-        parts.append(np.take_along_axis(desc, pick[:, :, None], axis=1).reshape(-1, DESCRIPTOR_DIM))
+        # Read only the picked patches (same random draws as reading whole images, so the same sample).
+        parts.append(store.get_patches(rows, pick).reshape(-1, DESCRIPTOR_DIM))
     sample = np.concatenate(parts)
     if len(sample) > n_descriptors:
         keep = np.sort(rng.choice(len(sample), size=n_descriptors, replace=False))

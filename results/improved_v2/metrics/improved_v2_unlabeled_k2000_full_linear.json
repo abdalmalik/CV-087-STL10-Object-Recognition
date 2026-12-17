@@ -1,0 +1,527 @@
+{
+  "run_name": "improved_v2_unlabeled_k2000_full_linear",
+  "experiment": "improved_v2",
+  "method": "dense_sift_bovw_svm",
+  "source": "unlabeled",
+  "k": 2000,
+  "protocol": "full",
+  "kernel": "linear",
+  "n_descriptors": 100000,
+  "class_names": [
+    "airplane",
+    "bird",
+    "car",
+    "cat",
+    "deer",
+    "dog",
+    "horse",
+    "monkey",
+    "ship",
+    "truck"
+  ],
+  "accuracy_mean": 0.682625,
+  "accuracy_std": null,
+  "accuracy_se": 0.005203942128029,
+  "macro_f1_mean": 0.6790260599520187,
+  "macro_f1_std": null,
+  "per_class_accuracy": {
+    "airplane": 0.8275,
+    "bird": 0.61625,
+    "car": 0.815,
+    "cat": 0.55125,
+    "deer": 0.65875,
+    "dog": 0.3925,
+    "horse": 0.76625,
+    "monkey": 0.575,
+    "ship": 0.84,
+    "truck": 0.78375
+  },
+  "confusion_matrix": [
+    [
+      662,
+      26,
+      28,
+      4,
+      5,
+      6,
+      7,
+      3,
+      42,
+      17
+    ],
+    [
+      47,
+      493,
+      9,
+      77,
+      30,
+      25,
+      18,
+      94,
+      3,
+      4
+    ],
+    [
+      13,
+      13,
+      652,
+      9,
+      5,
+      11,
+      4,
+      4,
+      20,
+      69
+    ],
+    [
+      6,
+      59,
+      6,
+      441,
+      86,
+      61,
+      39,
+      79,
+      9,
+      14
+    ],
+    [
+      13,
+      35,
+      4,
+      62,
+      527,
+      32,
+      82,
+      31,
+      7,
+      7
+    ],
+    [
+      12,
+      62,
+      6,
+      95,
+      73,
+      314,
+      130,
+      96,
+      3,
+      9
+    ],
+    [
+      6,
+      15,
+      4,
+      15,
+      37,
+      56,
+      613,
+      42,
+      2,
+      10
+    ],
+    [
+      3,
+      71,
+      4,
+      81,
+      54,
+      71,
+      49,
+      460,
+      0,
+      7
+    ],
+    [
+      50,
+      7,
+      20,
+      2,
+      3,
+      1,
+      2,
+      1,
+      672,
+      42
+    ],
+    [
+      30,
+      3,
+      64,
+      10,
+      3,
+      4,
+      5,
+      7,
+      47,
+      627
+    ]
+  ],
+  "n_splits": 1,
+  "macro_precision_mean": 0.6789602221281165,
+  "macro_recall_mean": 0.682625,
+  "weighted_f1_mean": 0.6790260599520186,
+  "top2_accuracy_mean": 0.82775,
+  "top3_accuracy_mean": 0.89875,
+  "log_loss_mean": 0.9945269133941107,
+  "ece_mean": 0.024129055060774805,
+  "per_class_precision": {
+    "airplane": 0.7862232779097387,
+    "bird": 0.6288265306122449,
+    "car": 0.8180677540777918,
+    "cat": 0.5540201005025126,
+    "deer": 0.6403402187120292,
+    "dog": 0.540447504302926,
+    "horse": 0.6459430979978925,
+    "monkey": 0.5630354957160343,
+    "ship": 0.8347826086956521,
+    "truck": 0.7779156327543424
+  },
+  "per_class_recall": {
+    "airplane": 0.8275,
+    "bird": 0.61625,
+    "car": 0.815,
+    "cat": 0.55125,
+    "deer": 0.65875,
+    "dog": 0.3925,
+    "horse": 0.76625,
+    "monkey": 0.575,
+    "ship": 0.84,
+    "truck": 0.78375
+  },
+  "per_class_f1": {
+    "airplane": 0.8063337393422655,
+    "bird": 0.6224747474747475,
+    "car": 0.8165309956167814,
+    "cat": 0.5526315789473685,
+    "deer": 0.6494146642020949,
+    "dog": 0.4547429398986242,
+    "horse": 0.7009719839908519,
+    "monkey": 0.5689548546691404,
+    "ship": 0.8373831775700935,
+    "truck": 0.7808219178082192
+  },
+  "per_split": [
+    {
+      "accuracy": 0.682625,
+      "accuracy_se": 0.005203942128029,
+      "macro_f1": 0.6790260599520187,
+      "macro_precision": 0.6789602221281165,
+      "macro_recall": 0.682625,
+      "weighted_f1": 0.6790260599520186,
+      "per_class_accuracy": {
+        "airplane": 0.8275,
+        "bird": 0.61625,
+        "car": 0.815,
+        "cat": 0.55125,
+        "deer": 0.65875,
+        "dog": 0.3925,
+        "horse": 0.76625,
+        "monkey": 0.575,
+        "ship": 0.84,
+        "truck": 0.78375
+      },
+      "per_class_precision": {
+        "airplane": 0.7862232779097387,
+        "bird": 0.6288265306122449,
+        "car": 0.8180677540777918,
+        "cat": 0.5540201005025126,
+        "deer": 0.6403402187120292,
+        "dog": 0.540447504302926,
+        "horse": 0.6459430979978925,
+        "monkey": 0.5630354957160343,
+        "ship": 0.8347826086956521,
+        "truck": 0.7779156327543424
+      },
+      "per_class_recall": {
+        "airplane": 0.8275,
+        "bird": 0.61625,
+        "car": 0.815,
+        "cat": 0.55125,
+        "deer": 0.65875,
+        "dog": 0.3925,
+        "horse": 0.76625,
+        "monkey": 0.575,
+        "ship": 0.84,
+        "truck": 0.78375
+      },
+      "per_class_f1": {
+        "airplane": 0.8063337393422655,
+        "bird": 0.6224747474747475,
+        "car": 0.8165309956167814,
+        "cat": 0.5526315789473685,
+        "deer": 0.6494146642020949,
+        "dog": 0.4547429398986242,
+        "horse": 0.7009719839908519,
+        "monkey": 0.5689548546691404,
+        "ship": 0.8373831775700935,
+        "truck": 0.7808219178082192
+      },
+      "confusion_matrix": [
+        [
+          662,
+          26,
+          28,
+          4,
+          5,
+          6,
+          7,
+          3,
+          42,
+          17
+        ],
+        [
+          47,
+          493,
+          9,
+          77,
+          30,
+          25,
+          18,
+          94,
+          3,
+          4
+        ],
+        [
+          13,
+          13,
+          652,
+          9,
+          5,
+          11,
+          4,
+          4,
+          20,
+          69
+        ],
+        [
+          6,
+          59,
+          6,
+          441,
+          86,
+          61,
+          39,
+          79,
+          9,
+          14
+        ],
+        [
+          13,
+          35,
+          4,
+          62,
+          527,
+          32,
+          82,
+          31,
+          7,
+          7
+        ],
+        [
+          12,
+          62,
+          6,
+          95,
+          73,
+          314,
+          130,
+          96,
+          3,
+          9
+        ],
+        [
+          6,
+          15,
+          4,
+          15,
+          37,
+          56,
+          613,
+          42,
+          2,
+          10
+        ],
+        [
+          3,
+          71,
+          4,
+          81,
+          54,
+          71,
+          49,
+          460,
+          0,
+          7
+        ],
+        [
+          50,
+          7,
+          20,
+          2,
+          3,
+          1,
+          2,
+          1,
+          672,
+          42
+        ],
+        [
+          30,
+          3,
+          64,
+          10,
+          3,
+          4,
+          5,
+          7,
+          47,
+          627
+        ]
+      ],
+      "n_test": 8000,
+      "top2_accuracy": 0.82775,
+      "top3_accuracy": 0.89875,
+      "log_loss": 0.9945269133941107,
+      "ece": 0.024129055060774805,
+      "mean_confidence": 0.6653567604806008,
+      "split": "full",
+      "n_train": 5000,
+      "best_C": 3e-05,
+      "cv_accuracy": 0.6664000000000001,
+      "cv_scores": {
+        "3e-06": 0.611,
+        "1e-05": 0.6534,
+        "3e-05": 0.6664000000000001,
+        "0.0001": 0.6624
+      },
+      "fit_seconds": 270.944,
+      "temperature": 0.27922749501242305,
+      "cv_log_loss": 1.0329281788254445,
+      "seconds": 686.76,
+      "vocabulary": {
+        "source": "unlabeled",
+        "k": 2000,
+        "n_descriptors": 100000,
+        "n_images": 20000,
+        "descriptors_per_image": 5,
+        "wcss": 7026674688.0,
+        "wcss_per_descriptor": 70266.74688,
+        "n_iter": 10,
+        "empty_words": 0,
+        "cache_key": "16fedb2d6ff3"
+      }
+    }
+  ],
+  "timings_s": {
+    "features": 0.035,
+    "vocabulary": 0.006
+  },
+  "runtime_s": 693.4,
+  "peak_ram_main_mb": 2513.5,
+  "timestamp": "2026-12-17T20:20:23+03:00",
+  "config": {
+    "experiment_name": "improved_v2",
+    "seed": 42,
+    "n_jobs": -1,
+    "log_level": "INFO",
+    "paths": {
+      "data_dir": "C:\\Users\\Abdal\\stl10_data",
+      "cache_dir": null,
+      "results_dir": "results/improved_v2"
+    },
+    "data": {
+      "protocol": "full",
+      "folds": null,
+      "train_per_class": null,
+      "test_per_class": null
+    },
+    "features": {
+      "step": 4,
+      "patch_sizes": [
+        12,
+        16,
+        24,
+        32
+      ],
+      "sigma": 1.6,
+      "rootsift": false,
+      "chunk_size": 1000
+    },
+    "vocabulary": {
+      "source": "unlabeled",
+      "k": 2000,
+      "k_sweep": [
+        2000
+      ],
+      "n_descriptors": 100000,
+      "n_unlabeled_images": 20000,
+      "kmeans": {
+        "batch_size": 4096,
+        "max_iter": 100,
+        "n_init": 3,
+        "max_no_improvement": 50,
+        "reassignment_ratio": 0.01
+      }
+    },
+    "encoding": {
+      "normalization": "l2",
+      "hellinger": false,
+      "pyramid_levels": 2,
+      "color_bins": 8,
+      "batch_images": 500,
+      "assignment": "soft",
+      "soft_neighbors": 5,
+      "soft_beta": 5.0,
+      "pooling": "max"
+    },
+    "classifier": {
+      "kernel": "linear",
+      "standardize": true,
+      "center": false,
+      "c_grid": [
+        3e-06,
+        1e-05,
+        3e-05,
+        0.0001
+      ],
+      "c_grid_chi2": [
+        0.001,
+        0.01,
+        0.1,
+        1.0,
+        10.0
+      ],
+      "cv_folds": 5,
+      "n_jobs": 3,
+      "calibrate": true,
+      "max_iter": 5000
+    },
+    "augmentation": {
+      "mirror_train": true,
+      "mirror_test": true
+    },
+    "baseline": {
+      "features": "tiny_image",
+      "tiny_size": 32,
+      "hist_bins": 8
+    },
+    "resolved_paths": {
+      "data_dir": "C:\\Users\\Abdal\\stl10_data",
+      "cache_dir": "C:\\Users\\Abdal\\stl10_data\\cache",
+      "results_dir": "C:\\Users\\Abdal\\OneDrive\\Desktop\\Object recognition on STL-10 with a visual vocabulary\\results\\improved_v2"
+    }
+  },
+  "versions": {
+    "python": "3.14.7",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.10.0",
+    "opencv": "5.1.0",
+    "joblib": "1.6.0",
+    "matplotlib": "3.11.2",
+    "pandas": "3.1.2"
+  }
+}

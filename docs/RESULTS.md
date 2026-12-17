@@ -1,7 +1,8 @@
 # Results in detail
 
 Every number on this page was measured on one laptop (Intel i7-13700HX, 24 threads, 24 GB RAM, Windows 11,
-Python 3.14.7): the main runs on 2026-12-12, the improved model on 2026-12-15. The files behind each number are in
+Python 3.14.7): the main runs on 2026-12-12, improved model v1 on 2026-12-15, improved model v2 and the evaluation
+report on 2026-12-17. The files behind each number are in
 [`results/`](../results). The [README](../README.md) has the overview; the [run guide](GUIDE.md) has the commands.
 
 ## All runs
@@ -12,7 +13,8 @@ Python 3.14.7): the main runs on 2026-12-12, the improved model on 2026-12-15. T
 | BoVW: unlabelled vocabulary, k = 500, linear SVM | 5,000 / 8,000 | 43.2% ± 0.6 | 0.422 | 20–45 s |
 | **BoVW: unlabelled vocabulary, k = 2000, linear SVM** | 5,000 / 8,000 | **44.6% ± 0.6** | 0.432 | 3–4 min |
 | BoVW: labelled vocabulary, k = 2000, linear SVM | 5,000 / 8,000 | 44.7% ± 0.6 | 0.432 | 2.7 min |
-| Extension: improved model (denser multi-scale SIFT + 2×2 pyramid + colour, k = 2000, linear SVM) | 5,000 / 8,000 | 61.2% ± 0.5 | 0.604 | 3.1 min |
+| Extension: improved model v1 (denser multi-scale SIFT + 2×2 pyramid + colour, k = 2000, linear SVM) | 5,000 / 8,000 | 61.2% ± 0.5 | 0.604 | 3.1 min |
+| Extension: improved model v2 (v1 + soft votes for the 5 nearest words, max pooling, mirror images in training and test) | 5,000 / 8,000 | 68.3% ± 0.5 | 0.679 | 11.6 min |
 | Baseline, official 10 folds | 1,000 per fold / 8,000 | 27.5% ± 0.6 (SD over folds) | 0.253 | 3 min |
 | BoVW: unlabelled vocabulary, k = 1000, official 10 folds | 1,000 per fold / 8,000 | 38.5% ± 0.7 (SD over folds) | 0.368 | 23 s |
 | BoVW: labelled vocabulary, k = 1000, official 10 folds | 1,000 per fold / 8,000 | 38.8% ± 0.6 (SD over folds) | 0.376 | 6.6 min |
@@ -235,7 +237,7 @@ python scripts/train.py --config configs/improved.yaml
 ```
 
 * **Outputs** go to `results/improved/`, with models and logs git-ignored, so the main results are never
-  overwritten. The demo then uses this model; `--main` gives the main model.
+  overwritten. The demo then uses this model (or v2, below, once trained); `--main` gives the main model.
 * **The main method is unchanged.** `configs/default.yaml` still matches the brief: plain L1 BoVW, no pyramid, no
   colour.
 * **Costs:**
@@ -248,3 +250,158 @@ python scripts/train.py --config configs/improved.yaml
   * **The demo stays fast:** classifying one of your pictures takes about 14 ms, and 8 test images 64 ms.
 * **Limits:** it is still a classical bag of words: the brief allows no deep learning and no pretrained CNN
   features.
+
+## Improved model v2 (a second extension)
+
+**Why.** v1's mistakes pointed at three weaknesses that a bag of visual words can fix without leaving the classical
+method:
+* **Hard votes.** A patch that lies between two visual words gives its whole vote to one of them, so two nearly
+  identical patches can end up as different words.
+* **Counting.** With a histogram, a large textured background (grass, water, sky) outweighs the few patches of a
+  small object.
+* **Few labelled images.** 500 per class, each showing its object one way round.
+
+**How the upgrades were chosen.** As for v1: 5-fold cross-validation on the 5,000 training images only, with the same
+folds for every setting. v1's features (1,575 patches per image), the vocabulary and the linear SVM stay the same.
+Each row adds one change to the row above; C is the best of the values tried for that row.
+
+| Change | CV accuracy | Best C |
+|---|---|---|
+| Improved model v1 | 60.36% | 1e-5 |
+| Scaling without centring, so the vectors keep their zeros (sparse) | 60.94% | 1e-4 |
+| + soft votes for the 5 nearest visual words (β = 5), max pooling, L2 normalisation | 63.52% | 1e-4 |
+| + the scores of each image and its mirror image averaged | 65.72% | 1e-4 |
+| + mirror images in training (10,000 training vectors): **improved model v2** | **66.64%** | 3e-5 |
+
+The last row is the real training run (`configs/improved_v2.yaml`, C from 3e-6 to 1e-4: 61.1%, 65.3%, 66.6%, 66.2%).
+
+Tried but not kept (CV accuracy without / with the mirror-image average, C = 1e-4, no mirror images in training):
+
+| Setting | CV accuracy | Kept instead |
+|---|---|---|
+| β = 10 / β = 20 | 63.30% / 65.36%, 63.00% / 65.28% | β = 5: 63.52% / 65.72% |
+| 3 / 8 nearest words (β = 10) | 63.48% / 64.96%, 63.30% / 65.36% | 5 nearest words |
+| Sum pooling with L1 normalisation (β = 10) | 62.24% / 65.34% | max pooling |
+| Max pooling without normalisation (β = 10) | 63.40% / 65.16% | L2 normalisation |
+
+TF-IDF weighting was not tried: it multiplies each visual word by a constant, and the SVM's standardisation divides
+every feature by its standard deviation, which removes any constant factor. It would give exactly the same SVM
+(`src/stl10_bovw/encoding.py` explains it, and a unit test checks it).
+
+**Why each step helps:**
+* **Soft votes (L12; van Gemert et al. 2010, Liu et al. 2011).** Each patch splits one vote over its 5 nearest
+  visual words, with weights exp(−β (d² − d₁²) / s) that fall off with the distance d. Here s is the k-means error
+  per descriptor of the vocabulary, which makes β independent of the descriptors' scale. A patch between two words
+  now counts for both, so nearly identical patches give nearly identical vectors.
+* **Max pooling (Boureau et al. 2010).** A word's value in a region is its strongest single vote there, not the sum
+  of all votes. It asks "is this kind of patch clearly present here?" instead of "how much of the region looks like
+  it?", so a small object is not drowned out by a large background.
+* **Mirror images.** A photo and its left-right mirror image show the same class. The SIFT descriptor of a mirrored
+  patch is the original descriptor with its 128 numbers reordered: the 4 × 4 cells mirrored and the 8 gradient
+  directions reflected. Mirror images therefore cost no extra SIFT; a unit test checks the reordering against
+  OpenCV's descriptors of mirrored images. In training the SVM sees 10,000 vectors. At test time the scores of an
+  image and its mirror image are averaged.
+* **No leak from mirror twins.** An image and its mirror image always fall in the same cross-validation fold, so CV
+  never validates on the twin of a training image. A unit test checks this: on random labels, CV stays near chance
+  even with exact twins.
+* **Scaling without centring.** Subtracting each feature's mean would fill in every zero. Only about a third of v2's
+  10,512 numbers per image are non-zero (measured on 200 training images), so a sparse matrix stores just those,
+  and the SVM fits on 10,000 vectors run 3 at a time.
+
+**Calibrated probabilities.** SVM scores are not probabilities. v2 turns them into probabilities with a softmax at a
+temperature T (temperature scaling, Guo et al. 2017). T = 0.279 was fitted to the training images' out-of-fold CV
+scores, so no test image was used. On the test set:
+
+| Measure (8,000 test images) | Value |
+|---|---|
+| Mean probability of the predicted class (confidence) | 66.5%, against 68.3% accuracy |
+| Expected calibration error (10 bins) | 2.4 points |
+| Log loss | 0.995 (a uniform guess gives 2.303) |
+| True class among the 2 / 3 most likely classes | 82.8% / 89.9% |
+
+![Reliability diagram of improved model v2](../results/evaluation/figures/reliability_improved_v2.png)
+
+When v2 says 90–100%, it is right 95.4% of the time (1,955 images); when it says 20–30%, it is right 29.8% of the
+time (430 images).
+
+**Test result.** The test set was used once, after all choices were made. 95% intervals are Wilson intervals.
+
+| Run | Test accuracy (95% interval) | Macro precision | Macro recall | Macro-F1 | CV accuracy | Chosen C |
+|---|---|---|---|---|---|---|
+| Improved model v1 | 61.21% (60.14–62.27) | 0.605 | 0.612 | 0.604 | 60.36% | 1e-5 |
+| **Improved model v2** | **68.26% (67.23–69.27)** | 0.679 | 0.683 | 0.679 | 66.64% | 3e-5 |
+
+The test accuracy is again close to (here 1.6 points above) the CV estimate. Per class (800 test images each):
+
+| Class | airplane | bird | car | cat | deer | dog | horse | monkey | ship | truck |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Improved model v1 | 78.0% | 53.5% | 78.2% | 45.4% | 59.2% | 26.9% | 74.0% | 53.6% | 77.0% | 66.2% |
+| Improved model v2 | 82.8% | 61.6% | 81.5% | 55.1% | 65.9% | 39.2% | 76.6% | 57.5% | 84.0% | 78.4% |
+| Gain (points) | +4.8 | +8.1 | +3.3 | +9.7 | +6.7 | +12.3 | +2.6 | +3.9 | +7.0 | +12.2 |
+
+Every class gained again, the hardest ones most: dog +12.3 points, truck +12.2, cat +9.7.
+
+**Where it still goes wrong.** Dogs (39.2%) and cats (55.1%) are still the hardest classes. The most frequent
+mistakes are dog → horse (130 test images, 16.2% of the dogs), dog → monkey (96, 12.0%), dog → cat (95, 11.9%),
+bird → monkey (94, 11.8%) and cat → deer (86, 10.8%). Of all v2's mistakes, 69% take one animal for another and 17%
+one vehicle for another: fur, legs and wheels look alike to SIFT, wherever they are in the image.
+
+**Costs:**
+* **Time:** 11 min 33 s, with the features and the vocabulary already cached (v1: 3 min 06 s). Soft votes need the 5
+  nearest of 2,000 words for each of the 1,575 patches, for every image and its mirror image, and the SVM trains on
+  twice as many vectors.
+* **Memory:** peak RAM of the main process 2.5 GB.
+* **Model file:** 1.9 MB, including up to 6 training patches for each visual word, which the demo shows.
+* **Demo:** classifying 8 test images takes about 140 ms (main model: about 10 ms), and computing and drawing the
+  "why" view about 0.1 s.
+
+**How to train and use it:**
+
+```powershell
+python scripts/train.py --config configs/improved_v2.yaml
+```
+
+Outputs go to `results/improved_v2/`, with models and logs git-ignored. The demo uses v2 once it is trained; `--main`
+gives the main model.
+
+## Evaluation report: every model recomputed
+
+`python scripts/evaluate_models.py` (3 s) checks every reported number against the per-image predictions that the
+runs saved, and compares the models on the same 8,000 test images. It needs neither the dataset nor the trained
+models, so it also runs on a fresh clone. It writes `results/evaluation/report.html` (one self-contained page),
+with the tables and figures next to it.
+
+* **Recomputed, not copied:** for all four models the recomputed test accuracy equals the accuracy the run recorded
+  (exit code 0; it would be 2 otherwise).
+* **Metrics:** accuracy with a 95% Wilson interval, macro precision, recall and F1, per-class precision, recall and
+  F1, the confusion matrix and its most frequent mistakes; for runs that saved their scores, top-2 and top-3
+  accuracy; for calibrated runs, log loss and the reliability diagram.
+* **Data separation:** from each run's own saved configuration, the report lists how the data were kept apart: the
+  SVM trained on the 5,000 labelled training images and tested once on the 8,000 test images; the vocabulary built
+  from unlabelled (or labelled training) images, never from test images; C chosen by cross-validation on the
+  training images; v2's temperature fitted on CV scores; mirror twins kept in the same fold.
+
+Is each step up real? McNemar's test on the same 8,000 test images (`results/evaluation/tables/mcnemar.csv`):
+
+| From → to | Test accuracy | Only "from" right (images) | Only "to" right (images) | p-value (exact) |
+|---|---|---|---|---|
+| Baseline → main model | 29.54% → 44.62% (+15.09) | 840 | 2,047 | 5.3e-115 |
+| Main model → improved v1 | 44.62% → 61.21% (+16.59) | 556 | 1,883 | 1.3e-167 |
+| Improved v1 → improved v2 | 61.21% → 68.26% (+7.05) | 419 | 983 | 1.6e-52 |
+| Main model → improved v2 | 44.62% → 68.26% (+23.64) | 450 | 2,341 | 8.6e-307 |
+
+Every gain is far too large to be chance. v2 is not right on a superset of v1's images: it gets 419 images wrong
+that v1 got right, but 983 the other way round.
+
+## Faster and lighter (measured)
+
+* **Vocabulary sampling** now reads only the 5 sampled patches of each image from the memory-mapped feature cache,
+  instead of all 1,575. On the improved models' cache (20,000 unlabelled images, 100,000 descriptors) it gives the
+  identical sample, checked on the real cache and by a unit test. Its arrays peak at 97 MB instead of 996 MB. With
+  the cache files in the operating system's file cache it takes 0.7 s instead of 4.1 s; from a cold disk the
+  scattered reads were slower in one measurement (12.6 s against 7.3 s).
+* **The nearest-word search for soft votes** is one matrix product per batch of descriptors, with the batches run in
+  parallel threads. Each thread uses a single-threaded BLAS, so the result is identical for any number of threads
+  (unit test).
+* **The test set is encoded only after the SVM is trained**, and the training vectors are freed first, so the two
+  never sit in memory together.

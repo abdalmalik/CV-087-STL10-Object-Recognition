@@ -21,10 +21,10 @@ images → bag-of-visual-words histograms → linear SVM.**
 
 <p align="center">
   <img src="docs/images/demo_random_test_images.png" width="920"
-       alt="The live demo on eight random STL-10 test images, each with its true class, predicted class and bag-of-visual-words histogram; six of the eight are correct">
+       alt="The live demo on eight random STL-10 test images, each with its verdict, true and predicted class and the three most likely classes with their probabilities; five of the eight are correct">
 </p>
-<p align="center"><sub>The live demo on 8 random test images that the model never saw in training (<code>--seed 7</code>):
-6 of 8 are correct on this draw, and 61.2% of all 8,000 test images.</sub></p>
+<p align="center"><sub>The live demo on 8 random test images that the model never saw in training (<code>--seed 7</code>), each
+with the model's three most likely classes: 5 of 8 are correct on this draw, and 68.3% of all 8,000 test images.</sub></p>
 
 ## Overview
 
@@ -38,8 +38,12 @@ can be learned from the unlabelled images, so that the scarce labels are needed 
   training images. At every vocabulary size the two differ by at most 0.8 percentage points, and McNemar's test finds
   no significant difference (smallest p = 0.12).
 * **Main model:** 44.6% test accuracy, against 29.5% for a raw-pixel baseline (chance is 10%).
-* **Improved model:** 61.2%, with denser multi-scale SIFT, a colour histogram and a 2 × 2 spatial pyramid. This is an
-  extension beyond the brief.
+* **Improved models (extensions beyond the brief, still a bag of visual words):**
+  * **v1: 61.2%**, with denser multi-scale SIFT, a colour histogram and a 2 × 2 spatial pyramid;
+  * **v2: 68.3%**, where each patch also votes for its 5 nearest visual words (max pooling), and mirror images are
+    used in training and testing. It also gives calibrated class probabilities.
+* **Every number is checked:** `scripts/evaluate_models.py` recomputes accuracy, precision, recall, F1, 95% intervals
+  and McNemar's tests from the per-image predictions that each run saved.
 
 ### Objectives
 
@@ -61,18 +65,25 @@ Two rules apply throughout:
   hash of every feature parameter.
 * **A fair vocabulary comparison:** k-means (MiniBatchKMeans, k-means++) runs on exactly 100,000 descriptors from
   either source, with identical settings, so only the source of the images differs.
-* **BoVW encoding** with L1 normalisation. A 2 × 2 spatial pyramid, Hellinger mapping and a colour histogram are
-  optional.
+* **BoVW encoding** with L1 normalisation. Optional: a 2 × 2 spatial pyramid, Hellinger mapping, a colour histogram,
+  soft votes for the nearest visual words and max pooling.
 * **SVM classifiers:** a linear SVM, plus exact and approximate χ² kernels. The soft-margin C is chosen by stratified
-  5-fold cross-validation on the training images only.
+  5-fold cross-validation on the training images only. Optional: mirror images in training and testing (mirrored
+  SIFT descriptors are computed by reordering the 128 numbers, not by running SIFT again), and class probabilities
+  calibrated on the cross-validation scores.
 * **Both evaluation protocols:** training on all 5,000 labelled images, and STL-10's official 10 folds of 1,000
   images (mean ± SD).
 * **Statistical testing:** an exact McNemar test with Holm correction compares the two vocabularies image by image,
   and a sign test compares them across folds.
-* **A live classroom demo** classifies random test images or your own photos, and shows each step "under the hood".
+* **An evaluation report** (`scripts/evaluate_models.py`) compares all models on the same 8,000 test images:
+  accuracy with 95% intervals, macro precision, recall and F1, top-3 accuracy, per-class results, the confusion
+  matrix, calibration, and McNemar's test between consecutive models.
+* **A live classroom demo** classifies random test images or your own photos, shows the three most likely classes,
+  and explains each prediction: which image regions and which visual words spoke for the class (exact for a linear
+  SVM), and each step "under the hood".
 * **Reproducible:** every random step is seeded, and each run saves its full configuration and library versions. A
   fresh clone reproduced all 26 committed runs exactly.
-* **Tested:** 73 unit tests run on synthetic STL-10-format data, with no download needed. GitHub Actions runs them on
+* **Tested:** 116 unit tests run on synthetic STL-10-format data, with no download needed. GitHub Actions runs them on
   Python 3.12, 3.13 and 3.14.
 * **Laptop-friendly:**
   * memory-mapped loading of the 2.8 GB unlabelled file;
@@ -89,7 +100,17 @@ labelled training images. ± is one binomial standard error.
 | Baseline: 32 × 32 grayscale pixels + linear SVM | none | 29.5% ± 0.5 | 0.274 |
 | BoVW + linear SVM, k = 2,000 | labelled training images | 44.7% ± 0.6 | 0.432 |
 | **BoVW + linear SVM, k = 2,000 (main method)** | **unlabelled images** | **44.6% ± 0.6** | **0.432** |
-| Improved model (extension): denser multi-scale SIFT + colour + 2 × 2 pyramid | unlabelled images | **61.2% ± 0.5** | **0.604** |
+| Improved model v1 (extension): denser multi-scale SIFT + colour + 2 × 2 pyramid | unlabelled images | 61.2% ± 0.5 | 0.604 |
+| **Improved model v2 (extension): v1 + soft votes, max pooling, mirror images** | **unlabelled images** | **68.3% ± 0.5** | **0.679** |
+
+<p align="center">
+  <img src="results/evaluation/figures/model_comparison.png" width="720"
+       alt="Test accuracy with 95% confidence intervals: baseline 29.54%, main model 44.62%, improved v1 61.21%, improved v2 68.26%; chance is 10%">
+</p>
+
+Each step up is significant on the same 8,000 test images (McNemar's test): v2 gets 983 images right that v1 gets
+wrong, and 419 the other way round (p = 1.6 × 10⁻⁵²). These numbers come from `python scripts/evaluate_models.py`,
+which recomputes them from the saved predictions and writes `results/evaluation/report.html`.
 
 ### Labelled vs unlabelled vocabulary, and the effect of vocabulary size
 
@@ -108,23 +129,27 @@ labelled training images. ± is one binomial standard error.
   after correction.
 * **For context:** Coates et al. (2011), who introduced STL-10, report 31.8% with raw pixels and 51.5% ± 1.7 with
   single-layer k-means features on the same folds. Their features add soft coding and spatial pooling, two
-  ingredients that plain BoVW lacks.
+  ingredients that plain BoVW lacks. Improved model v2 adds both, but it was trained on all 5,000 labelled images,
+  not on the 1,000-image folds, so its 68.3% cannot be compared with their 51.5%.
 
 ### Where the models go wrong
 
-| Main model: 44.6% | Improved model: 61.2% |
+| Main model: 44.6% | Improved model v2: 68.3% |
 |:---:|:---:|
-| <img src="results/figures/confusion_matrix_default_unlabeled_k2000_full_linear.png" width="430" alt="Row-normalised confusion matrix of the main model"> | <img src="results/improved/figures/confusion_matrix_improved_unlabeled_k2000_full_linear.png" width="430" alt="Row-normalised confusion matrix of the improved model"> |
+| <img src="results/figures/confusion_matrix_default_unlabeled_k2000_full_linear.png" width="430" alt="Row-normalised confusion matrix of the main model"> | <img src="results/improved_v2/figures/confusion_matrix_improved_v2_unlabeled_k2000_full_linear.png" width="430" alt="Row-normalised confusion matrix of improved model v2"> |
 
 * **The main model confuses similar classes:**
   * vehicles with vehicles: truck → car 29.5%, truck → ship 22.2%;
   * animals with animals: dog → monkey 24.1%, cat → deer 22.2%.
 * **Why:** a bag of words ignores *where* in the image each visual word occurs, so classes with similar local
   textures get confused.
+* **Improved model v2 still mixes up animals:** dog → horse 16.2%, dog → monkey 12.0%, dog → cat 11.9%. Of all its
+  mistakes, 69% take one animal for another and 17% one vehicle for another; fur, legs and wheels look alike to SIFT.
 
-### Improved model (an extension beyond the brief)
+### Improved models (extensions beyond the brief)
 
-Every upgrade was chosen by cross-validation on the training images only. The test set was used once, at the end.
+Every upgrade was chosen by cross-validation (CV) on the 5,000 training images only. The test set was used once per
+model, at the end. The vocabulary (k = 2,000 words from unlabelled images) and the linear SVM stay the same.
 
 | Change (each row adds one) | Patches per image | CV accuracy |
 |---|:---:|:---:|
@@ -132,14 +157,22 @@ Every upgrade was chosen by cross-validation on the training images only. The te
 | Denser grid: a patch every 4 px | 441 | 50.0% |
 | + patches at 4 sizes (12, 16, 24 and 32 px) | 1,575 | 54.9% |
 | + the image's colour histogram (8 × 8 × 8 RGB bins) | 1,575 | 56.3% |
-| + 2 × 2 spatial pyramid | 1,575 | **60.4%** |
+| + 2 × 2 spatial pyramid: **improved model v1** | 1,575 | **60.4%** |
+| Scaling without centring, so the vectors stay sparse | 1,575 | 60.9% |
+| + soft votes for the 5 nearest visual words, max pooling | 1,575 | 63.5% |
+| + average the scores of each image and its mirror image | 1,575 | 65.7% |
+| + mirror images in training: **improved model v2** | 1,575 | **66.6%** |
 
-On the test set it reaches **61.2%**, close to its cross-validation estimate, and every class gains:
+On the test set v1 reaches **61.2%** and v2 **68.3%**, both close to their CV estimates. Every class gains:
 
 | Test accuracy (%) | airplane | bird | car | cat | deer | dog | horse | monkey | ship | truck |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | Main model | 58.0 | 39.4 | 70.0 | 20.4 | 52.1 | 16.2 | 48.9 | 40.8 | 66.0 | 34.5 |
-| Improved model | **78.0** | **53.5** | **78.2** | **45.4** | **59.2** | **26.9** | **74.0** | **53.6** | **77.0** | **66.2** |
+| Improved model v1 | 78.0 | 53.5 | 78.2 | 45.4 | 59.2 | 26.9 | 74.0 | 53.6 | 77.0 | 66.2 |
+| Improved model v2 | **82.8** | **61.6** | **81.5** | **55.1** | **65.9** | **39.2** | **76.6** | **57.5** | **84.0** | **78.4** |
+
+v2's class probabilities are calibrated: on the test set its mean confidence is 66.5% against 68.3% accuracy, and
+the true class is among its 3 most likely classes for 89.9% of the images.
 
 The method stays classical, and `configs/default.yaml` still runs the brief's plain method. Every table, the
 statistical tests and the reproducibility check are in **[docs/RESULTS.md](docs/RESULTS.md)**.
@@ -188,7 +221,7 @@ py -3.14 -m venv .venv                     # or -3.12 / -3.13
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip install -e .
-python -m pytest -q                        # 73 tests, no dataset needed
+python -m pytest -q                        # 116 tests, no dataset needed
 ```
 
 If PowerShell refuses to run `Activate.ps1`, see
@@ -227,7 +260,9 @@ python scripts/download_data.py
 | Sweep k = 50 … 2,000, both sources | `python scripts/run_experiments.py` | 13 min |
 | Same sweep, official 10 folds | `python scripts/run_experiments.py --protocol folds` | 28 min |
 | McNemar's test | `python scripts/compare_vocabularies.py` | seconds |
-| Improved model (6.2 GB cache) | `python scripts/train.py --config configs/improved.yaml` | 3 min |
+| Improved model v1 (6.2 GB cache) | `python scripts/train.py --config configs/improved.yaml` | 3 min |
+| Improved model v2 (same cache) | `python scripts/train.py --config configs/improved_v2.yaml` | 12 min |
+| Evaluation report of all models | `python scripts/evaluate_models.py` | seconds |
 | Live demo | `python scripts/demo.py` | 3 s to open |
 
 \* Measured on an Intel i7-13700HX with 24 threads. A 4-core laptop is several times slower; the
@@ -240,26 +275,36 @@ Notes:
 
 ## Live demo
 
-`python scripts/demo.py` loads a saved model; nothing is trained in class. It uses the improved model once
-`configs/improved.yaml` has been trained, and the brief's main model otherwise; `--main` always picks the main model.
+`python scripts/demo.py` loads a saved model; nothing is trained in class. It uses the newest trained improved model
+(v2, else v1), and the brief's main model otherwise; `--main` always picks the main model.
 
-A window opens with 8 random **test** images, each with its verdict, true and predicted class and BoVW histogram.
-* **Click an image** to see how the model sees it (below): the dense SIFT grid, one patch and its descriptor, the
-  word histogram and the ten SVM scores.
+A window opens with 8 random **test** images, each with its verdict, true and predicted class and the three most
+likely classes (probabilities for v2, SVM scores for the other models).
+* **Click an image** to see **why** the model chose its class (below): which regions of the image raised or lowered
+  the score of the predicted class and of the true (or second-best) class, all class probabilities, and the visual
+  words that spoke most for the class, each next to training patches of the same word. The split is exact, because
+  a linear SVM's score is a sum over visual words.
+* **H** (or the button) switches to **how** the model sees the image: the dense SIFT grid, one patch and its
+  descriptor, the word votes and the ten SVM scores. **W** switches back.
 * **N** draws new images.
 * **U** opens your own pictures: JPG, PNG, BMP, WebP, TIFF or GIF. To get ✓ or ✗, put the class in the file name,
   for example `cat_1.jpg`.
 * **Q** closes the window.
 
 <p align="center">
+  <img src="docs/images/demo_why.png" width="920"
+       alt="Why view of a horse test image: red evidence on the horses' bodies and legs for horse, mostly blue evidence for cat, horse at 89% probability, and the five visual words that spoke most for horse with matching training patches">
+</p>
+
+<p align="center">
   <img src="docs/images/demo_under_the_hood.png" width="920"
-       alt="Under-the-hood view of a horse test image: the dense SIFT grid, one patch and its 128-number descriptor, the visual-word histogram and the ten SVM scores, with horse highest">
+       alt="Under-the-hood view of the same horse test image: the dense SIFT grid, one patch and its 128-number descriptor, the visual-word votes and the ten SVM scores, with horse highest">
 </p>
 
 Useful options:
 * `--seed 7` repeats a draw;
 * `--images D:\photos` classifies a folder of your own pictures;
-* `--explain 130` shows only one test image's view;
+* `--explain 130` shows only test image 130's explanation;
 * `--no-window --save` writes PNGs to `results/demo/` instead of opening a window.
 
 All options are listed in [the run guide](docs/GUIDE.md#12-live-classroom-demo-step-7).
@@ -268,10 +313,10 @@ All options are listed in [the run guide](docs/GUIDE.md#12-live-classroom-demo-s
 
 ```
 CV-087-STL10-Object-Recognition/
-├── configs/             YAML settings: default (the brief), improved, quick
+├── configs/             YAML settings: default (the brief), improved, improved_v2, quick
 ├── src/stl10_bovw/      the library: features, vocabulary, BoVW, SVM, demo
 ├── scripts/             command-line entry points (train, sweep, demo, ...)
-├── tests/               73 unit tests on synthetic STL-10-format data
+├── tests/               116 unit tests on synthetic STL-10-format data
 ├── results/             figures, tables, metrics and predictions of every run
 ├── docs/                run guide, detailed results, design notes, images
 ├── data/                default data folder (git-ignored)
@@ -290,9 +335,11 @@ CV-087-STL10-Object-Recognition/
 | `data.py` | resumable download, MD5 check, safe extraction, memory-mapped loading, the 10 folds |
 | `features.py` | dense SIFT grid with a chunked disk cache; baseline features |
 | `vocabulary.py` | fair descriptor sampling and MiniBatchKMeans vocabularies |
-| `encoding.py` | nearest-word assignment and BoVW histograms, with optional pyramid and colour |
-| `classifier.py` | SVM pipelines (linear, χ², approximate χ²) and cross-validated choice of C |
-| `evaluation.py` | accuracy, per-class accuracy, macro-F1, confusion matrices, saved predictions |
+| `encoding.py` | nearest-word or soft assignment, sum or max pooling, BoVW vectors with optional pyramid and colour |
+| `classifier.py` | SVM pipelines (linear, χ², approximate χ²), cross-validated choice of C, mirror images, calibrated probabilities |
+| `evaluation.py` | accuracy, precision, recall, F1, top-k accuracy, calibration, confusion matrices, saved predictions and scores |
+| `explain.py` | exact split of a linear SVM's score over patches and visual words; training patches of each word |
+| `report.py` | the evaluation report: every saved model recomputed, compared and tested |
 | `significance.py` | McNemar's test with Holm correction; sign test across folds |
 | `plotting.py` | sample grids, confusion matrices, accuracy-vs-k figures |
 | `pipeline.py` | the end-to-end runs that every script and the smoke test share |
@@ -320,7 +367,8 @@ CV-087-STL10-Object-Recognition/
 | Document | Contents |
 |---|---|
 | [Run guide](docs/GUIDE.md) | Step-by-step Windows PowerShell guide: install, download, every experiment, the demo, troubleshooting |
-| [Results in detail](docs/RESULTS.md) | All runs, the vocabulary-size sweep, McNemar's test, the 10-fold protocol, the reproducibility check, the improved model |
+| [Results in detail](docs/RESULTS.md) | All runs, the vocabulary-size sweep, McNemar's test, the 10-fold protocol, the reproducibility check, the improved models |
+| [Evaluation report](results/evaluation/report.html) | All models compared on the same test images (open it in a browser after cloning) |
 | [Design notes](docs/DESIGN.md) | Why each step is done the way it is, with links to the lectures |
 | [Problem statement](docs/problem_statement.md) | The problem in three lines (Step 1 of the course plan) |
 | [Data folder](data/README.md) | Where the dataset goes |
@@ -346,6 +394,12 @@ It uses three lectures: SIFT (L5), support vector machines (L11), and k-means wi
 6. Q. McNemar. *Note on the Sampling Error of the Difference Between Correlated Proportions or Percentages.*
    Psychometrika 12(2), 1947.
 7. S. Holm. *A Simple Sequentially Rejective Multiple Test Procedure.* Scandinavian Journal of Statistics 6(2), 1979.
+8. J. C. van Gemert, C. J. Veenman, A. W. M. Smeulders, J.-M. Geusebroek. *Visual Word Ambiguity.* IEEE TPAMI 32(7),
+   2010.
+9. L. Liu, L. Wang, X. Liu. *In Defense of Soft-assignment Coding.* ICCV 2011.
+10. Y.-L. Boureau, J. Ponce, Y. LeCun. *A Theoretical Analysis of Feature Pooling in Visual Recognition.* ICML 2010.
+11. C. Guo, G. Pleiss, Y. Sun, K. Q. Weinberger. *On Calibration of Modern Neural Networks.* ICML 2017. Temperature
+    scaling, used here on SVM scores.
 
 ## License
 

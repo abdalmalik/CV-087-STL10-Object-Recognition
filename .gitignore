@@ -27,6 +27,8 @@ results/quick/
 results/demo/
 results/improved/models/
 results/improved/logs/
+results/improved_v2/models/
+results/improved_v2/logs/
 
 # --- Course material -------------------------------------------------------
 # Lecture notes and the brief belong to the course; don't redistribute them

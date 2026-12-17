@@ -1,0 +1,92 @@
+# Improved model v2: the improved model (improved.yaml) with a better encoding and mirror images.
+#   python scripts/train.py --config configs/improved_v2.yaml
+# Still Bag of Visual Words: the same dense SIFT and the same k = 2,000 visual vocabulary from unlabelled
+# images (both are reused from improved.yaml's cache), then a linear SVM. What changes:
+#   soft votes     each patch votes for its 5 nearest visual words, nearer words getting more of the vote,
+#                  instead of everything to the single nearest word (van Gemert et al. 2010; Liu et al. 2011)
+#   max pooling    each word's value is its strongest vote in the region, not the sum (Boureau et al. 2010)
+#   mirror images  every training image also counts mirrored left-right, and at test time the SVM scores
+#                  of an image and of its mirror image are averaged. The mirror image's SIFT descriptors
+#                  are the cached ones with their 128 numbers rearranged (features.mirror_descriptors):
+#                  no SIFT is recomputed and no disk is used.
+#   probabilities  the SVM scores become class probabilities with one temperature, fitted on the
+#                  cross-validation scores of the training images (Guo et al. 2017)
+# Each was chosen by 5-fold cross-validation on the 5,000 training images only (the same folds as
+# improved.yaml); the test set was not used for any of these choices. CV accuracy, k = 2000:
+#   improved model (improved.yaml)                                 60.36%
+#   same features, unit-variance scaling without centring          60.94%
+#   + soft votes (5 nearest words) and max pooling, L2             63.52%
+#   + mirror averaging at test time                                65.72%
+#   + mirror images as extra training images (C = 3e-5)            66.64%
+#   (other soft settings tried: 3 or 8 nearest words, beta 10 or 20, sum pooling: all 62.2-63.5% without
+#   mirrors, so the simplest good one stays.)
+# Results go to results/improved_v2/. The live demo uses this model once it exists.
+
+experiment_name: improved_v2
+seed: 42
+n_jobs: -1
+log_level: INFO
+
+paths:
+  data_dir: data      # STL10_DATA_DIR / --data-dir still take precedence
+  cache_dir: null
+  results_dir: results/improved_v2
+
+data:
+  protocol: full
+  folds: null
+  train_per_class: null
+  test_per_class: null
+
+features:                       # identical to improved.yaml, so its 6.2 GB SIFT cache is reused
+  step: 4
+  patch_sizes: [12, 16, 24, 32]
+  sigma: 1.6
+  rootsift: false
+  chunk_size: 1000
+
+vocabulary:                     # identical to improved.yaml (and to the main model)
+  source: unlabeled
+  k: 2000
+  k_sweep: [2000]
+  n_descriptors: 100000
+  n_unlabeled_images: 20000
+  kmeans:
+    batch_size: 4096
+    max_iter: 100
+    n_init: 3
+    max_no_improvement: 50
+    reassignment_ratio: 0.01
+
+encoding:
+  assignment: soft              # each patch votes for its 5 nearest visual words
+  soft_neighbors: 5
+  soft_beta: 5.0                # vote ~ exp(-5 * (d^2 - d_nearest^2) / s), s = mean d^2 to the nearest word
+  pooling: max                  # a word's value = its strongest vote in the region
+  normalization: l2
+  hellinger: false
+  pyramid_levels: 2             # whole image + its 4 quarters, as in improved.yaml
+  color_bins: 8                 # + the 8x8x8 RGB colour histogram
+  batch_images: 500             # images encoded at a time (memory only; no effect on results)
+
+classifier:
+  kernel: linear
+  standardize: true
+  center: false                 # unit variance only: the BoVW vectors stay sparse (less memory, faster)
+  calibrate: true               # class probabilities (temperature scaling on the CV scores)
+  # With twice the training images the best C moved down (3e-5 at the edge of the first grid), so this
+  # grid reaches lower.
+  c_grid: [0.000003, 0.00001, 0.00003, 0.0001]
+  c_grid_chi2: [0.001, 0.01, 0.1, 1.0, 10.0]
+  cv_folds: 5
+  max_iter: 5000
+  n_jobs: 3                     # 3 SVM fits at a time: each holds ~0.5 GB of sparse features
+
+augmentation:
+  mirror_train: true            # mirror images as extra training images (kept in their original's CV fold)
+  mirror_test: true             # score = mean of the image's and its mirror image's SVM scores
+
+baseline:
+  features: tiny_image
+  tiny_size: 32
+  hist_bins: 8
