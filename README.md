@@ -275,6 +275,35 @@ Notes:
 
 ## Live demo
 
+### How to run the CV-087 live demo
+
+> [!IMPORTANT]
+> Open PowerShell in the project folder. Steps 1 and 2 are needed **once** per computer, step 3 **every time**.
+>
+> **1. Install (once).** Follow [Installation](#installation), including the dataset download.
+>
+> **2. Train a model (once).** Trained models are not stored on GitHub. This takes 3–4 minutes on the laptop used
+> here, and longer on a slower one.
+>
+> ```powershell
+> $env:STL10_DATA_DIR = "$HOME\stl10_data"   # the folder you downloaded the dataset to
+> .\.venv\Scripts\python.exe scripts\train.py --k 2000
+> ```
+>
+> **3. Run the demo (every time).** The window *CV-087 live demo* opens after a few seconds.
+>
+> ```powershell
+> $env:STL10_DATA_DIR = "$HOME\stl10_data"
+> .\.venv\Scripts\python.exe scripts\demo.py
+> ```
+
+* **For the more accurate model in the pictures below** (68.3% instead of 44.6%), run the two *Improved model*
+  commands from [Usage](#usage) in step 2. The demo then picks it automatically.
+* **On macOS or Linux**, use `export STL10_DATA_DIR="$HOME/stl10_data"` and `.venv/bin/python scripts/demo.py`.
+  The window has only been tested on Windows 11.
+
+### What the demo shows
+
 `python scripts/demo.py` loads a saved model; nothing is trained in class. It uses the newest trained improved model
 (v2, else v1), and the brief's main model otherwise; `--main` always picks the main model.
 
