@@ -350,6 +350,7 @@ CV-087-STL10-Object-Recognition/
 ├── docs/                run guide, detailed results, design notes, images
 ├── data/                default data folder (git-ignored)
 ├── .github/workflows/   CI: the unit tests on Python 3.12, 3.13 and 3.14
+├── CV-087_Report.pdf    the project report (3 pages)
 ├── pyproject.toml       package metadata (pip install -e .)
 ├── requirements.txt     pinned, tested versions
 └── LICENSE              MIT
@@ -395,6 +396,7 @@ CV-087-STL10-Object-Recognition/
 
 | Document | Contents |
 |---|---|
+| [Project report (PDF)](CV-087_Report.pdf) | The three-page report: problem, method, results, error analysis and the improved models |
 | [Run guide](docs/GUIDE.md) | Step-by-step Windows PowerShell guide: install, download, every experiment, the demo, troubleshooting |
 | [Results in detail](docs/RESULTS.md) | All runs, the vocabulary-size sweep, McNemar's test, the 10-fold protocol, the reproducibility check, the improved models |
 | [Evaluation report](results/evaluation/report.html) | All models compared on the same test images (open it in a browser after cloning) |
